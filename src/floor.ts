@@ -205,12 +205,13 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
 
     const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
     const findings: Finding[] = [];
-    if (data.unmeasuredRuns > 0) {
+    const runReaders = (["overlap", "contrast"] as const).filter((check) => settings.checks.has(check));
+    if (data.unmeasuredRuns > 0 && runReaders.length > 0) {
       findings.push({
         check: "coverage",
         page: where.page,
         width: where.width,
-        message: `the collector measured ${TEXT_RUN_CEILING} runs of text and left ${data.unmeasuredRuns} unmeasured`,
+        message: `the collector measured ${TEXT_RUN_CEILING} runs of text and left ${data.unmeasuredRuns} unmeasured, so ${runReaders.join(" and ")} measured part of this page`,
       });
     }
     if (settings.checks.has("overlap")) findings.push(...overlapFindings(data, where));
@@ -248,7 +249,8 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
     const scrollsSideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     // The collector measures everything in one pass; the reflow check reads only what it
     // found clipped, and pays for the rest rather than growing a second collector to keep
-    // in step with the first.
+    // in step with the first. Clipped boxes are gathered over every element and never
+    // capped, so this pass has no truncated data and no coverage finding to make.
     const data = await page.evaluate(collectLayout, { colours: false, maxTextRuns: TEXT_RUN_CEILING });
     await page.addStyleTag({ content: TEXT_SPACING });
     const scrollsWithTextSpacing = await page.evaluate(

@@ -75,9 +75,11 @@ root of the origin, unless `--routes` names the pages.
 always runs at 320 whatever the widths are.
 
 Every pass reads one collector, which stores at most 4000 runs of text so a pathological page
-cannot hang the pairwise overlap scan. A page that reaches that ceiling is reported as a `coverage`
-finding carrying the cap and the number of runs left unmeasured: a page measured in part is never
-reported clean.
+cannot hang the pairwise overlap scan. `contrast` and `overlap` are the two passes that read those
+runs: a page that reaches the ceiling gets a failing `coverage` finding from them, carrying the cap,
+the number of runs left unmeasured and the passes it applies to. The passes that read something
+else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` — measured the
+whole page and report nothing about the ceiling.
 
 ## Options
 

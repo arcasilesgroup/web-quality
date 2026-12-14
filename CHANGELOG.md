@@ -32,7 +32,17 @@ consumer has to do to run it.
 - Node 22.18.0 is the floor, where a `web-floor.config.ts` loads without a flag. The release
   workflow's own floor is the 22.14.0 npm trusted publishing requires.
 - The command line is parsed by `src/args.ts`, so every refusal is a test rather than a run
-  somebody has to remember to try. The messages a reader sees are unchanged.
+  somebody has to remember to try. The messages a reader sees for a command-line mistake are
+  unchanged.
+- A `web-floor.config.*` is read strictly: a key other than `base`, `routes`, `widths` and
+  `storageState` is refused with exit 2, naming the file, the key and the key that was probably
+  meant, and so is a `base` that is not an absolute http(s) URL — even when the command line names
+  its own target. A config that loaded under `@arcasiles/web-floor` with an extra key or a relative
+  base now stops the run instead of measuring a page nobody listed.
+- A page carrying more than 4000 runs of text gets a failing `coverage` finding from the two
+  passes that read them, `contrast` and `overlap`, naming the cap and the number of runs left
+  unmeasured. A run that selected only passes reading something else, and a page under the
+  ceiling, are unchanged.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 

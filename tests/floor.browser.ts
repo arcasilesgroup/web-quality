@@ -276,6 +276,12 @@ function target(name: string): { label: string; url: string } {
   return { label: name, url: pathToFileURL(join(root, name)).href };
 }
 
+/** The command as a reader runs it, in its own process, so its exit code and its pipes are real. */
+function cliIn(directory: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd: directory, encoding: "utf8" });
+  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "web-floor-fixture-"));
   writeFileSync(join(root, "sound.html"), soundPage());
@@ -537,13 +543,13 @@ describe("what each finding says", () => {
   });
 });
 
-/** A page with one run of text per line and nothing else, so its runs can be counted. */
+/** A page with one run of text per inline span and nothing else, so its runs can be counted. */
 function runPage(count: number): string {
-  const lines = Array.from({ length: count }, (_, index) => `<p><span>Line ${index}</span></p>`).join("");
+  const runs = Array.from({ length: count }, (_, index) => `<span>Line ${index}</span>`).join(" ");
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Runs</title></head>
-<body><main>${lines}</main></body>
+<body><main><p>${runs}</p></main></body>
 </html>`;
 }
 
@@ -570,23 +576,19 @@ describe("the collector's ceiling on stored text runs", () => {
     }
   }, 180_000);
 
-  test("a page that reaches the real ceiling is reported, and one that fits is not", async () => {
+  test("fails the passes that read the capped runs, and only when one of them was selected", () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
     try {
       writeFileSync(join(one, "many-runs.html"), runPage(4100));
       writeFileSync(join(one, "few-runs.html"), runPage(20));
-      const at = (name: string): { label: string; url: string } => ({ label: name, url: pathToFileURL(join(one, name)).href });
-      const result = await runFloor({
-        targets: [at("many-runs.html"), at("few-runs.html")],
-        widths: [390],
-        checks: ["links"],
-      });
-      const of = (name: string): Finding[] => result.findings.filter((finding) => finding.page === name);
-      expect(of("few-runs.html")).toEqual([]);
-      expect(of("many-runs.html")).toHaveLength(1);
-      expect(of("many-runs.html")[0]?.check).toBe("coverage");
-      expect(of("many-runs.html")[0]?.message).toContain("4000");
-      expect(of("many-runs.html")[0]?.message).toContain("100 unmeasured");
+      const links = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390");
+      expect({ status: links.status, report: links.stdout.includes("coverage") }).toEqual({ status: 0, report: false });
+      const contrast = cliIn(one, "--dir", ".", "--checks", "contrast", "--widths", "390");
+      expect(contrast.status).toBe(1);
+      expect(contrast.stdout).toContain(
+        "many-runs.html @390px · the collector measured 4000 runs of text and left 100 unmeasured, so contrast measured part of this page",
+      );
+      expect(contrast.stdout).not.toContain("few-runs.html @390px · the collector");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }
@@ -594,11 +596,6 @@ describe("the collector's ceiling on stored text runs", () => {
 });
 
 describe("the command line", () => {
-  function cliIn(directory: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } {
-    const result = spawnSync(process.execPath, [CLI, ...args], { cwd: directory, encoding: "utf8" });
-    return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
-  }
-
   function cli(...args: string[]): { status: number | null; stdout: string; stderr: string } {
     return cliIn(process.cwd(), ...args);
   }
@@ -981,7 +978,7 @@ describe("the built command, on Node", () => {
       expect(printed.trimEnd().endsWith('missing-7999.html", which is not a file on disk')).toBe(true);
       expect((printed.match(/is not a file on disk/g) ?? [])).toHaveLength(8000);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("8001 problem(s) across 1 page measurement(s)");
+      expect(result.stderr).toContain("8000 problem(s) across 1 page measurement(s)");
     } finally {
       rmSync(many, { recursive: true, force: true });
     }
