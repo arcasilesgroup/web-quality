@@ -84,11 +84,14 @@ measured the whole page and report nothing about the ceiling.
 The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
 unmeasured and the ceiling that produced it — so a reader of the JSON can see that the anchors are
 a prefix and not the page. Each page report there also names the pass that produced it, `measure`
-or `reflow`, because a default run writes two reports at 320px. `--json` on its own reports the
-truncation and changes no exit code. `--baseline` pairs a report with the entry of the same page,
-width and pass, compares the anchors, and fails the run for exactly the reports it compares when
-either side's anchors were cut short — the 320px reflow report included. A report with no entry in
-the baseline is printed as such rather than left out of the comparison in silence.
+or `reflow`, because a default run writes two reports at 320px, and `--baseline` requires that
+field: a file whose entries do not name a pass — any baseline written by `@arcasiles/web-floor` —
+is refused rather than half-compared, and has to be re-recorded with `--json` from this version.
+`--json` on its own reports the truncation and changes no exit code. `--baseline` pairs a report
+with the entry of the same page, width and pass, compares the anchors, and fails the run for
+exactly the reports it compares when either side's anchors were cut short — the 320px reflow report
+included. A report with no entry in the baseline is printed as such rather than left out of the
+comparison in silence.
 
 ## Options
 

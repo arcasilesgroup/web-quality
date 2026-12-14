@@ -49,6 +49,9 @@ consumer has to do to run it.
   page, width and pass, and prints the reports it has no entry for instead of leaving them out of
   the comparison silently. A run that selected only passes reading something else, and a page under
   the ceiling, are unchanged.
+- A baseline written by `@arcasiles/web-floor` is refused: its entries carry no `pass`, so 1.0.0
+  cannot pair them and stops with exit 2, naming the file and the entry it could not pair. It is
+  never half-compared against a page. Re-record it once with this version's `--json`.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 

@@ -77,6 +77,12 @@ function compareAnchors(
   if (!Array.isArray(remembered)) {
     return { findings: [], byReport: new Map(), lines: ["baseline: the file carries no pages; nothing to compare"] };
   }
+  const unrecorded = remembered.find((entry) => entry.pass !== "measure" && entry.pass !== "reflow");
+  if (unrecorded !== undefined) {
+    throw new Error(
+      `${baselineName}: the entry for ${unrecorded.page} @${unrecorded.width}px records no pass, so nothing can be paired with it; re-record the baseline with this version's --json`,
+    );
+  }
   const findings: Finding[] = [];
   const byReport = new Map<PageReport, Finding[]>();
   const lines: string[] = [];

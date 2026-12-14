@@ -1140,6 +1140,25 @@ describe("the command line", () => {
     }
   }, 300_000);
 
+  test("a baseline recorded without a pass is refused, not half-compared", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
+      const recorded = JSON.parse(readFileSync(before, "utf8")) as { pages: Record<string, unknown>[] };
+      for (const page of recorded.pages) delete page["pass"];
+      writeFileSync(before, JSON.stringify(recorded));
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(`${before}: the entry for few-runs.html @390px records no pass`);
+      expect(run.stderr).toContain("re-record the baseline with this version's --json");
+      expect(run.stdout).not.toContain("baseline ·");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test("an unknown flag, a waived standard, or no page at all exits 2 without measuring", () => {
     expect(cli("--nope").status).toBe(2);
     expect(cli("--target", "8").status).toBe(2);
