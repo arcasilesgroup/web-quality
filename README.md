@@ -76,10 +76,16 @@ always runs at 320 whatever the widths are.
 
 Every pass reads one collector, which stores at most 4000 runs of text so a pathological page
 cannot hang the pairwise overlap scan. `contrast` and `overlap` are the two passes that read those
-runs: a page that reaches the ceiling gets a failing `coverage` finding from them, carrying the cap,
-the number of runs left unmeasured and the passes it applies to. The passes that read something
-else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` — measured the
-whole page and report nothing about the ceiling.
+runs, and `--baseline` compares the anchors they produce, so those are the consumers a ceiling
+truncates. A page that reaches it gets a failing `coverage` finding from the ones this run uses,
+carrying the cap, the number of runs left unmeasured and the consumers it names. The passes that
+read something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` —
+measured the whole page and report nothing about the ceiling.
+
+The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
+unmeasured and the ceiling that produced it — so a reader of the JSON can see that the anchors are
+a prefix and not the page. `--json` on its own reports that and changes no exit code; only a
+consumer that compares, such as `--baseline`, fails the run.
 
 ## Options
 

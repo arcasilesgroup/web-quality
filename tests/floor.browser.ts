@@ -14,7 +14,7 @@
 // machine that has none. `bun run test:browser` runs it, and CI runs that.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -543,9 +543,9 @@ describe("what each finding says", () => {
   });
 });
 
-/** A page with one run of text per inline span and nothing else, so its runs can be counted. */
+/** A page with one unbreakable word per inline span and nothing else, so a run is one line. */
 function runPage(count: number): string {
-  const runs = Array.from({ length: count }, (_, index) => `<span>Line ${index}</span>`).join(" ");
+  const runs = Array.from({ length: count }, (_, index) => `<span>L${index}</span>`).join(" ");
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Runs</title></head>
@@ -909,6 +909,65 @@ describe("the command line", () => {
     expect(run.stdout).toContain("1  one or more problems");
     expect(run.stdout).toContain("2  a usage or configuration error");
   });
+
+  test("--json carries the truncation on the anchors it writes, and nothing on a page that fits", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "many-runs.html"), runPage(4100));
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const written = join(one, "report.json");
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "390", "--json", written);
+      expect(run.status).toBe(0);
+      interface Written {
+        readonly page: string;
+        readonly width: number;
+        readonly measurements: { readonly anchors: unknown[]; readonly truncation?: unknown };
+      }
+      const pages = (JSON.parse(readFileSync(written, "utf8")) as { pages: Written[] }).pages;
+      const of = (page: string, width: number): Written | undefined => pages.find((entry) => entry.page === page && entry.width === width);
+      expect(of("many-runs.html", 390)?.measurements.truncation).toEqual({ unmeasuredRuns: 100, textRunCeiling: 4000 });
+      expect(of("many-runs.html", 390)?.measurements.anchors).toHaveLength(4000);
+      expect(of("many-runs.html", REFLOW_WIDTH)?.measurements.truncation).toEqual({ unmeasuredRuns: 100, textRunCeiling: 4000 });
+      expect(of("few-runs.html", 390)?.measurements.truncation).toBeUndefined();
+      expect(of("few-runs.html", REFLOW_WIDTH)?.measurements.truncation).toBeUndefined();
+      expect(of("few-runs.html", 390)?.measurements.anchors).toHaveLength(20);
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline on a capped page names the comparison and fails the run", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "many-runs.html"), runPage(4100));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain(
+        "coverage · many-runs.html @390px · the collector measured 4000 runs of text and left 100 unmeasured, so the baseline comparison measured part of this page",
+      );
+      expect(run.stdout).toContain("baseline · many-runs.html @390px · 0 of 4000 text runs moved");
+      expect(run.stderr).toContain("1 problem(s) across 1 page measurement(s)");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline on a page under the ceiling compares it and exits clean", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("baseline · few-runs.html @390px · 0 of 20 text runs moved");
+      expect(run.stdout).not.toContain("coverage");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   test("an unknown flag, a waived standard, or no page at all exits 2 without measuring", () => {
     expect(cli("--nope").status).toBe(2);

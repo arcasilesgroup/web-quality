@@ -50,6 +50,12 @@ export interface TextAnchor {
   readonly y: number;
 }
 
+/** What the text-run ceiling left out of the anchors a page report carries. */
+export interface Truncation {
+  readonly unmeasuredRuns: number;
+  readonly textRunCeiling: number;
+}
+
 /** The numbers a page produced that are not defects. Reported, never gated. */
 export interface Measurements {
   /** Cumulative layout shift over the whole load, rounded to four decimals. */
@@ -57,6 +63,8 @@ export interface Measurements {
   /** Largest contentful paint in milliseconds, or null when the page never painted one. */
   readonly largestContentfulPaint: number | null;
   readonly anchors: readonly TextAnchor[];
+  /** Present only when the ceiling cut the anchors short: they are a prefix, not the page. */
+  readonly truncation?: Truncation;
 }
 
 export interface PageReport {
@@ -83,6 +91,9 @@ export interface FloorOptions {
   readonly tokens?: readonly string[] | null;
   /** The project's own Playwright storage state, holding session cookies for every page. */
   readonly storageState?: string | null;
+  /** Whether the caller compares the anchors this run writes, which the coverage finding names
+   *  among the consumers a ceiling truncates. */
+  readonly comparesAnchors?: boolean;
   /** Called once per page and width as it finishes, so a long run shows progress. */
   readonly onPage?: (report: PageReport) => void;
 }

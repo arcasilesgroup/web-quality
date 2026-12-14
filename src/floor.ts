@@ -46,6 +46,8 @@ interface Settings {
   readonly tokenColours: ReadonlySet<string> | null;
   /** The project's storage state path, or null when the run is anonymous. */
   readonly storageState: string | null;
+  /** Whether the caller compares the anchors this run writes. */
+  readonly comparesAnchors: boolean;
 }
 
 function anchors(data: LayoutData): TextAnchor[] {
@@ -63,6 +65,9 @@ function measurementsOf(reading: VitalsReading, data: LayoutData): Measurements 
     layoutShift: Math.round(reading.layoutShift * 10_000) / 10_000,
     largestContentfulPaint: reading.largestContentfulPaint,
     anchors: anchors(data),
+    ...(data.unmeasuredRuns === 0
+      ? {}
+      : { truncation: { unmeasuredRuns: data.unmeasuredRuns, textRunCeiling: TEXT_RUN_CEILING } }),
   };
 }
 
@@ -205,13 +210,16 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
 
     const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
     const findings: Finding[] = [];
-    const runReaders = (["overlap", "contrast"] as const).filter((check) => settings.checks.has(check));
-    if (data.unmeasuredRuns > 0 && runReaders.length > 0) {
+    const consumers = [
+      ...(["overlap", "contrast"] as const).filter((check) => settings.checks.has(check)),
+      ...(settings.comparesAnchors ? ["the baseline comparison"] : []),
+    ];
+    if (data.unmeasuredRuns > 0 && consumers.length > 0) {
       findings.push({
         check: "coverage",
         page: where.page,
         width: where.width,
-        message: `the collector measured ${TEXT_RUN_CEILING} runs of text and left ${data.unmeasuredRuns} unmeasured, so ${runReaders.join(" and ")} measured part of this page`,
+        message: `the collector measured ${TEXT_RUN_CEILING} runs of text and left ${data.unmeasuredRuns} unmeasured, so ${consumers.join(" and ")} measured part of this page`,
       });
     }
     if (settings.checks.has("overlap")) findings.push(...overlapFindings(data, where));
@@ -250,7 +258,9 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
     // The collector measures everything in one pass; the reflow check reads only what it
     // found clipped, and pays for the rest rather than growing a second collector to keep
     // in step with the first. Clipped boxes are gathered over every element and never
-    // capped, so this pass has no truncated data and no coverage finding to make.
+    // capped, so this pass reads no truncated data and makes no coverage finding of its
+    // own; the anchors it writes still carry the truncation marker when the ceiling cut
+    // them short.
     const data = await page.evaluate(collectLayout, { colours: false, maxTextRuns: TEXT_RUN_CEILING });
     await page.addStyleTag({ content: TEXT_SPACING });
     const scrollsWithTextSpacing = await page.evaluate(
@@ -281,6 +291,7 @@ export async function runFloor(options: FloorOptions): Promise<FloorResult> {
         ? null
         : new Set(options.tokens.map((colour) => colour.toLowerCase())),
     storageState: options.storageState ?? null,
+    comparesAnchors: options.comparesAnchors ?? false,
   };
   if (options.targets.length === 0) throw new Error("no page to measure");
   if (options.widths.length === 0) throw new Error("no width to measure at");

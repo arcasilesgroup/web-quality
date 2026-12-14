@@ -104,6 +104,7 @@ async function main(): Promise<number> {
     contrastLevel: cli.level,
     tokens: cli.tokens === null ? null : readTokenColours(cli.tokens),
     storageState,
+    comparesAnchors: cli.baseline !== null,
     onPage: (report) => printPage(report, cli.quiet),
   });
 
