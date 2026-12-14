@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
+import { openBrowser } from "../src/browser.ts";
+import { collectLayout } from "../src/collect.ts";
 import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type PageReport } from "../src/types.ts";
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
@@ -535,6 +537,51 @@ describe("what each finding says", () => {
   });
 });
 
+/** A page with one run of text per line and nothing else, so its runs can be counted. */
+function runPage(count: number): string {
+  const lines = Array.from({ length: count }, (_, index) => `<p><span>Line ${index}</span></p>`).join("");
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Runs</title></head>
+<body><main>${lines}</main></body>
+</html>`;
+}
+
+describe("the collector's ceiling on stored text runs", () => {
+  test("says how many runs it did not store, and none when the page fits", async () => {
+    writeFileSync(join(root, "runs.html"), runPage(20));
+    const browser = await openBrowser();
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(pathToFileURL(join(root, "runs.html")).href);
+      const capped = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 5 });
+      const roomy = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 20 });
+      await context.close();
+      expect({ stored: capped.runs.length, unmeasured: capped.unmeasuredRuns }).toEqual({ stored: 5, unmeasured: 15 });
+      expect({ stored: roomy.runs.length, unmeasured: roomy.unmeasuredRuns }).toEqual({ stored: 20, unmeasured: 0 });
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  test("a page that reaches the real ceiling is reported, and one that fits is not", async () => {
+    writeFileSync(join(root, "many-runs.html"), runPage(4100));
+    writeFileSync(join(root, "few-runs.html"), runPage(20));
+    const result = await runFloor({
+      targets: [target("many-runs.html"), target("few-runs.html")],
+      widths: [390],
+      checks: ["links"],
+    });
+    const of = (name: string): Finding[] => result.findings.filter((finding) => finding.page === name);
+    expect(of("few-runs.html")).toEqual([]);
+    expect(of("many-runs.html")).toHaveLength(1);
+    expect(of("many-runs.html")[0]?.check).toBe("coverage");
+    expect(of("many-runs.html")[0]?.message).toContain("4000");
+    expect(of("many-runs.html")[0]?.message).toContain("100 unmeasured");
+  }, 300_000);
+});
+
 describe("the command line", () => {
   function cliIn(directory: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } {
     const result = spawnSync(process.execPath, [CLI, ...args], { cwd: directory, encoding: "utf8" });
@@ -896,4 +943,36 @@ describe("the built command, on Node", () => {
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("FAIL contrast.html @390px");
   }, 180_000);
+
+  test("the whole report reaches a pipe, last finding included", () => {
+    // A CI log is a pipe, and a report it only half receives tells a reader the page was
+    // cleaner than it is: the tail is where the last findings and the summary live.
+    const many = mkdtempSync(join(tmpdir(), "web-floor-pipe-"));
+    try {
+      const lists = Array.from({ length: 80 }, (_, list) => {
+        const items = Array.from({ length: 100 }, (_, item) => {
+          const index = list * 100 + item;
+          return `<li><a href="missing-${index}.html">Item ${index}</a></li>`;
+        }).join("");
+        return `<ul>${items}</ul>`;
+      }).join("");
+      writeFileSync(
+        join(many, "big.html"),
+        `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Many links</title></head>\n<body><main>${lists}</main></body>\n</html>`,
+      );
+      const result = spawnSync(BUILT_CLI, ["--dir", many, "--checks", "links", "--widths", "390"], {
+        cwd: many,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      const printed = result.stdout ?? "";
+      expect(printed.length).toBeGreaterThan(512 * 1024);
+      expect(printed.trimEnd().endsWith('missing-7999.html", which is not a file on disk')).toBe(true);
+      expect((printed.match(/is not a file on disk/g) ?? [])).toHaveLength(8000);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("8001 problem(s) across 1 page measurement(s)");
+    } finally {
+      rmSync(many, { recursive: true, force: true });
+    }
+  }, 300_000);
 });

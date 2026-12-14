@@ -13,6 +13,7 @@ import { alignmentFindings, linkFindings, overlapFindings, reflowFindings, targe
 import {
   CHECKS,
   REFLOW_WIDTH,
+  TEXT_RUN_CEILING,
   type CheckName,
   type Finding,
   type FloorOptions,
@@ -202,8 +203,16 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
     const vitals = await readVitals(page);
     await walk(page);
 
-    const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null });
+    const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
     const findings: Finding[] = [];
+    if (data.unmeasuredRuns > 0) {
+      findings.push({
+        check: "coverage",
+        page: where.page,
+        width: where.width,
+        message: `the collector measured ${TEXT_RUN_CEILING} runs of text and left ${data.unmeasuredRuns} unmeasured`,
+      });
+    }
     if (settings.checks.has("overlap")) findings.push(...overlapFindings(data, where));
     if (settings.checks.has("touch-target")) findings.push(...targetFindings(data, where));
     if (settings.checks.has("alignment")) findings.push(...alignmentFindings(data, where));
@@ -240,7 +249,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
     // The collector measures everything in one pass; the reflow check reads only what it
     // found clipped, and pays for the rest rather than growing a second collector to keep
     // in step with the first.
-    const data = await page.evaluate(collectLayout, { colours: false });
+    const data = await page.evaluate(collectLayout, { colours: false, maxTextRuns: TEXT_RUN_CEILING });
     await page.addStyleTag({ content: TEXT_SPACING });
     const scrollsWithTextSpacing = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,

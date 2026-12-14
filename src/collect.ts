@@ -81,6 +81,8 @@ export interface LayoutData {
   readonly viewportWidth: number;
   readonly scrollWidth: number;
   readonly runs: readonly RunRow[];
+  /** Text runs the ceiling left out of `runs`, and so out of every pass that reads it. */
+  readonly unmeasuredRuns: number;
   readonly overlaps: readonly OverlapRow[];
   readonly smallTargets: readonly SmallTargetRow[];
   readonly misalignedRows: readonly RowRow[];
@@ -94,14 +96,14 @@ export interface LayoutData {
 export interface CollectSettings {
   /** Whether to gather the page's own palette for the token check. */
   readonly colours: boolean;
+  /** The most runs of text to store: what the pairwise overlap scan pays for, bounded. */
+  readonly maxTextRuns: number;
 }
 
 /** The measurement pass for one page: what the browser actually laid out and painted. */
 const COLLECT = (settings: CollectSettings): LayoutData => {
   const documentElement = document.documentElement;
   const viewportWidth = documentElement.clientWidth;
-  // A ceiling on the pairwise overlap scan: a pathological page must not hang the run.
-  const maxTextRuns = 4000;
 
   /** An element a reader can actually see: it has paint and it occupies a box. */
   const isShown = (element: Element): boolean => {
@@ -210,8 +212,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const walkedElements: Element[] = [document.body, ...document.querySelectorAll("body *")];
 
   const runs: RunRow[] = [];
+  let unmeasuredRuns = 0;
   for (const element of walkedElements) {
-    if (runs.length >= maxTextRuns) break;
     if (isDecorative(element) || !isShown(element) || !ownText(element)) continue;
     const lines = linesOf(element);
     if (lines.length === 0) continue;
@@ -219,6 +221,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     // SVG glyphs paint with `fill`, not `color`; a paint server names no single colour.
     const svg = element instanceof SVGElement;
     if (svg && !CSS.supports("color", style.fill)) continue;
+    if (runs.length >= settings.maxTextRuns) {
+      unmeasuredRuns += 1;
+      continue;
+    }
     let top = Number.POSITIVE_INFINITY;
     let left = Number.POSITIVE_INFINITY;
     let bottom = Number.NEGATIVE_INFINITY;
@@ -533,6 +539,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     viewportWidth,
     scrollWidth: documentElement.scrollWidth,
     runs,
+    unmeasuredRuns,
     overlaps,
     smallTargets,
     misalignedRows,

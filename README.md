@@ -74,6 +74,11 @@ root of the origin, unless `--routes` names the pages.
 `--checks <name…>` selects passes; `--widths` defaults to `320 390 820 1440`, and the reflow pass
 always runs at 320 whatever the widths are.
 
+Every pass reads one collector, which stores at most 4000 runs of text so a pathological page
+cannot hang the pairwise overlap scan. A page that reaches that ceiling is reported as a `coverage`
+finding carrying the cap and the number of runs left unmeasured: a page measured in part is never
+reported clean.
+
 ## Options
 
 | Flag | What it does |

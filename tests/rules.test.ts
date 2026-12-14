@@ -23,6 +23,7 @@ function layout(overrides: Partial<LayoutData>): LayoutData {
     viewportWidth: 390,
     scrollWidth: 390,
     runs: [],
+    unmeasuredRuns: 0,
     overlaps: [],
     smallTargets: [],
     misalignedRows: [],

@@ -60,6 +60,25 @@ describe("web-floor.config.json", () => {
     await expect(readFloorConfig(root)).rejects.toThrow("web-floor.config.json: storageState takes a path");
   });
 
+  test("refuses a base that is not a URL string, naming the value and the file", async () => {
+    const root = project({ "web-floor.config.json": JSON.stringify({ base: 4399 }) });
+    await expect(readFloorConfig(root)).rejects.toThrow(
+      'web-floor.config.json: base takes the URL every route is resolved against, got 4399',
+    );
+  });
+
+  test("refuses a routes list it cannot read, rather than measuring / instead", async () => {
+    const single = project({ "web-floor.config.json": JSON.stringify({ base: "http://127.0.0.1:4399/", routes: "/about" }) });
+    await expect(readFloorConfig(single)).rejects.toThrow('web-floor.config.json: routes takes an array of paths, got "/about"');
+    const mixed = project({ "web-floor.config.json": JSON.stringify({ routes: ["/about", 5] }) });
+    await expect(readFloorConfig(mixed)).rejects.toThrow("web-floor.config.json: routes takes paths, got 5");
+  });
+
+  test("refuses a config that is not an object of the four fields", async () => {
+    const root = project({ "web-floor.config.json": "null" });
+    await expect(readFloorConfig(root)).rejects.toThrow("web-floor.config.json: a config is an object of base, routes, widths and storageState, got null");
+  });
+
   test("reads a JSON file first when a project happens to carry two", async () => {
     const root = project({
       "web-floor.config.json": JSON.stringify({ base: "https://json.test/" }),

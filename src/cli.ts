@@ -129,14 +129,14 @@ async function main(): Promise<number> {
 }
 
 /** A refusal the reader can act on: the message, then the page that lists the flags. */
-function refuse(error: unknown): never {
+function refuse(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(error instanceof UsageError ? `web-floor: ${message}\n\n${USAGE}\n` : `web-floor: ${message}\n`);
-  process.exit(2);
+  process.exitCode = 2;
 }
 
 try {
-  process.exit(await main());
+  process.exitCode = await main();
 } catch (error) {
   refuse(error);
 }

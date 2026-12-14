@@ -37,12 +37,34 @@ function readStorageState(value: unknown, file: string): string | null {
   return value;
 }
 
+function readBase(value: unknown, file: string): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || value === "") {
+    throw new Error(`${file}: base takes the URL every route is resolved against, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+function readRoutes(value: unknown, file: string): string[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) {
+    throw new Error(`${file}: routes takes an array of paths, got ${JSON.stringify(value)}`);
+  }
+  for (const route of value) {
+    if (typeof route !== "string" || route === "") {
+      throw new Error(`${file}: routes takes paths, got ${JSON.stringify(route)}`);
+    }
+  }
+  return value;
+}
+
 function readValue(value: unknown, file: string): FloorConfig {
-  const record = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-  const base = typeof record["base"] === "string" ? record["base"] : null;
-  const routes = Array.isArray(record["routes"])
-    ? record["routes"].filter((route): route is string => typeof route === "string")
-    : null;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${file}: a config is an object of base, routes, widths and storageState, got ${JSON.stringify(value)}`);
+  }
+  const record = value as Record<string, unknown>;
+  const base = readBase(record["base"], file);
+  const routes = readRoutes(record["routes"], file);
   const widths = record["widths"] === undefined ? null : readWidths(record["widths"], file);
   const storageState = readStorageState(record["storageState"], file);
   return {

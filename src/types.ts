@@ -5,6 +5,16 @@
 /** One deterministic pass. A pass measures; it never judges whether a page is good. */
 export type CheckName = "alignment" | "axe" | "contrast" | "links" | "overlap" | "reflow" | "tokens" | "touch-target" | "vitals";
 
+/** What a finding is about: one of the passes, or how much of the page the collector could store. */
+export type FindingCheck = CheckName | "coverage";
+
+/**
+ * The most runs of text one measurement stores, so a pathological page cannot hang the
+ * pairwise overlap scan. Reaching it is reported, never hidden: a page measured in part is
+ * not a clean page.
+ */
+export const TEXT_RUN_CEILING = 4000;
+
 export const CHECKS: readonly CheckName[] = ["alignment", "contrast", "links", "overlap", "tokens", "touch-target", "reflow", "vitals", "axe"];
 
 /** One line per pass, for `--help`: what it measures, never what it prefers. */
@@ -22,7 +32,7 @@ export const CHECK_SUMMARY: Readonly<Record<CheckName, string>> = {
 
 /** One measured defect: the pass, where it was seen, and a line a person can act on. */
 export interface Finding {
-  readonly check: CheckName;
+  readonly check: FindingCheck;
   /** The page as the caller named it: a route (`/about`) or a file (`about.html`). */
   readonly page: string;
   /** The viewport width in CSS pixels, or 0 for a pass that does not depend on width. */
