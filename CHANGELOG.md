@@ -1,0 +1,44 @@
+# 1.0.0
+
+The measurement engine ships as its own package, from its own repository. It is the same
+engine that measured pages inside AI Engineering; what changed is where it lives and what a
+consumer has to do to run it.
+
+## Added
+
+- `@arcasiles/web-quality`, published to npm, Apache-2.0, usable without any other Arcasiles
+  product: `npx @arcasiles/web-quality measure <url>` runs on a clean machine with no
+  configuration and no browser download.
+- `measure <url>` on the command line — the shape a README can show. It is `--base <url>` with
+  the route list left at `/`, and it refuses a URL that is not there rather than passing.
+- `web-quality` as a second command name beside `web-floor`. One binary, two names.
+- `dist/` as what the package ships: two bundles (the command and the library entry point) and
+  the type declarations that describe them. `src/` no longer ships.
+- `playwright-core` and `axe-core` as ordinary dependencies. They were peer dependencies while
+  the package was private; a package a reader runs with `npx` has to install what it needs.
+- A release path that publishes on a version tag with npm trusted publishing: OIDC, no stored
+  publish token, `--provenance`, `--access public`.
+- CI on every pull request: types, lint, the suite that needs no browser, the measurement suite
+  in a real Chrome, gitleaks, and two contract tests — what the packed tarball carries, and
+  what the release workflow is allowed to do.
+
+## Changed
+
+- The command line is parsed by `src/args.ts`, so every refusal is a test rather than a run
+  somebody has to remember to try. The messages a reader sees are unchanged.
+- The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
+  of a private folder inside another repository.
+
+## Provenance, stated plainly
+
+`1.0.0` is the bootstrap release: npm cannot attach a trusted publisher to a package that does
+not exist yet, so the first version is published by the maintainer from an interactive
+`npm login` with two-factor authentication, and it carries no attestation of its own. Every
+release after it is published by `.github/workflows/release.yml` with provenance, which
+`npm audit signatures` and `npm view @arcasiles/web-quality dist.attestations` can verify.
+
+## History
+
+This package began as `@arcasiles/web-floor` inside
+[arcasilesgroup/ai-engineering](https://github.com/arcasilesgroup/ai-engineering), private and
+unpublished. It moved here with its commit history and its browser suite intact.

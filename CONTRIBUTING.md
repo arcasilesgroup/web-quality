@@ -1,0 +1,76 @@
+# Contributing
+
+This document covers the rules that are not deducible from the code. Everything else — what a
+pass measures, why the floor is the floor, how a finding is worded — the source and its tests
+teach, and the README states for a reader.
+
+## Ground rules
+
+- **Never bypass a git hook or a check**: no `--no-verify`, no `-n`, no `HUSKY=0`.
+- **Never silence a linter or the type checker**: no `oxlint-disable`, no `@ts-ignore`, no
+  narrowing that only satisfies the compiler.
+- **No secrets, no personal data, no machine-specific absolute paths** in any file.
+- **No waiver in the product.** A finding is fixed in the page or it fails the run. A feature
+  request for an ignore file is a change to what this tool is, and needs the maintainer.
+- **Green gate before "done"**: show the output of the command that proves it.
+
+## Setup
+
+```bash
+bun install
+bun run typecheck     # tsc --noEmit
+bun run lint          # oxlint, warnings fail
+bun test              # no browser: the command line, the wording, the decoder, the package
+bun run test:browser  # the measurements themselves, in the system Chrome
+bun run build         # dist/: the two bundles and their declarations
+```
+
+Bun runs the source directly, so there is no watch mode to configure: `bun src/cli.ts --dir dist`
+is the development loop. The published package runs on Node; a change that reaches a Node API
+Bun does not have will fail the browser suite, which runs the built command.
+
+## Where a change goes
+
+| You are changing | Start at |
+|---|---|
+| what the command line accepts | `src/args.ts`, and `tests/args.test.ts` |
+| what a page is measured for | `src/collect.ts` (the collection), `src/rules.ts` (the wording and the standard) |
+| contrast, specifically | `src/contrast.ts` with `src/colour.ts`, `src/png.ts` behind them |
+| the accessibility pass | `src/axe.ts` — the rules and tags are named there, not here |
+| the project's declaration | `src/config.ts` |
+| what ships | `package.json`, `scripts/build.ts`, `scripts/tarball.ts` |
+
+Adding a pass means: a `CheckName` and its one-line summary in `src/types.ts` (the help page and
+`--checks` read from it), a pure function in `src/rules.ts` that takes numbers and returns
+findings, a fixture page in `tests/floor.browser.ts` that is the sound page with exactly one edit,
+and a row in the README's table. The suite proves the defect fires and that nothing else fired
+with it.
+
+## Tests
+
+Every change ships with the test that would have caught it. Two suites, and the split is
+deliberate:
+
+- **`bun test`** runs on a machine with no browser. It decides the command line, the wording and
+  the standard behind every finding, the PNG decoder, the configuration reader, and two contract
+  tests: what the packed tarball carries, and what the release workflow is allowed to do.
+- **`bun run test:browser`** drives the system Chrome against fixture pages. It is slower, and it is
+  the half that proves the measurements are measurements.
+
+## Releasing
+
+Releases are tags. The version in `package.json` is the only source of truth, and the tag has to
+name it exactly.
+
+1. On a pull request: change `version` in `package.json` and add the entry to `CHANGELOG.md`.
+2. Merge it to `main` with the checks green.
+3. Tag the merge commit — annotated, `v1.2.3` — and push the tag.
+
+`release.yml` then runs every gate again on that commit, refuses if the tag and the manifest
+disagree, packs the tarball once, asserts what is in it, and publishes it with `--provenance`
+through npm trusted publishing. Nothing else may publish, and **no publish token exists**: it is
+OIDC or nothing.
+
+`1.0.0` is the one exception in this repository's history. A trusted publisher can only be
+attached to a package that already exists, so the first version was published by the maintainer
+by hand. Every version after it goes through the workflow.
