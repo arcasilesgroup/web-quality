@@ -1,6 +1,7 @@
 // Which browser a run gets, decided without one: the machine is stood in for at its edges
 // (is the pinned build in the cache, does a launch succeed, the installer), and every
-// launch is recorded by the channel it asked for.
+// launch is recorded by the channel it asked for. The rule under test is the one the README
+// states: one package version measures with one engine, the Chromium its Playwright pins.
 
 import { describe, expect, test } from "bun:test";
 import type { Browser, LaunchOptions } from "playwright-core";
@@ -8,7 +9,8 @@ import { openBrowser, type BrowserSource } from "../src/browser.ts";
 
 interface Machine {
   pinnedInCache: boolean;
-  systemChrome: boolean;
+  installFails?: string;
+  launchFails?: string;
 }
 
 function machine(state: Machine): { source: BrowserSource; launches: string[]; installs: () => number } {
@@ -19,12 +21,14 @@ function machine(state: Machine): { source: BrowserSource; launches: string[]; i
     launch: async (options: LaunchOptions) => {
       const channel = options.channel ?? "default";
       launches.push(channel);
-      if (channel === "chrome" && !state.systemChrome) throw new Error("Chromium distribution 'chrome' is not found");
-      if (channel === "chromium" && !state.pinnedInCache) throw new Error("Executable doesn't exist");
+      if (channel !== "chromium") throw new Error(`Chromium distribution '${channel}' is not found`);
+      if (!state.pinnedInCache) throw new Error("Executable doesn't exist");
+      if (state.launchFails !== undefined) throw new Error(state.launchFails);
       return { channel } as unknown as Browser;
     },
     installPinned: () => {
       installs += 1;
+      if (state.installFails !== undefined) throw new Error(state.installFails);
       state.pinnedInCache = true;
     },
   };
@@ -32,25 +36,31 @@ function machine(state: Machine): { source: BrowserSource; launches: string[]; i
 }
 
 describe("the browser a run gets", () => {
-  test("a clean machine with no Chrome installs the pinned Chromium once and runs on it", async () => {
-    const clean = machine({ pinnedInCache: false, systemChrome: false });
+  test("a clean machine installs the pinned Chromium once and runs on it", async () => {
+    const clean = machine({ pinnedInCache: false });
     const browser = (await openBrowser(clean.source)) as unknown as { channel: string };
     expect(browser.channel).toBe("chromium");
     expect(clean.installs()).toBe(1);
-    expect(clean.launches).toEqual(["chrome", "chromium"]);
+    expect(clean.launches).toEqual(["chromium"]);
   });
 
   test("a machine that has run it before launches the pinned build and downloads nothing", async () => {
-    const warm = machine({ pinnedInCache: true, systemChrome: true });
+    const warm = machine({ pinnedInCache: true });
     await openBrowser(warm.source);
     expect(warm.launches).toEqual(["chromium"]);
     expect(warm.installs()).toBe(0);
   });
 
-  test("a machine that ships Chrome uses it rather than downloading a second browser", async () => {
-    const image = machine({ pinnedInCache: false, systemChrome: true });
-    await openBrowser(image.source);
-    expect(image.launches).toEqual(["chrome"]);
-    expect(image.installs()).toBe(0);
+  test("an install that fails stops the run with the installer's own words, and launches nothing", async () => {
+    const offline = machine({ pinnedInCache: false, installFails: "the pinned Chromium did not install (getaddrinfo ENOTFOUND)" });
+    await expect(openBrowser(offline.source)).rejects.toThrow("getaddrinfo ENOTFOUND");
+    expect(offline.launches).toEqual([]);
+  });
+
+  test("a pinned build that will not start stops the run with the launch error, and nothing else is tried", async () => {
+    const broken = machine({ pinnedInCache: true, launchFails: "Running as root without --no-sandbox is not supported" });
+    await expect(openBrowser(broken.source)).rejects.toThrow("Running as root without --no-sandbox is not supported");
+    expect(broken.launches).toEqual(["chromium"]);
+    expect(broken.installs()).toBe(0);
   });
 });

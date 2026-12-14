@@ -9,9 +9,9 @@ consumer has to do to run it.
 - `@arcasiles/web-quality`, published to npm, Apache-2.0, usable without any other Arcasiles
   product: `npx @arcasiles/web-quality measure <url>` runs on a clean machine with no
   configuration.
-- A browser pinned through the toolchain: the Chromium build the `playwright-core` version pins.
-  On a machine with neither it nor Google Chrome, the first run downloads it once into
-  Playwright's cache, with a one-line message; a machine with either downloads nothing.
+- A browser pinned through the toolchain: the Chromium build the `playwright-core` version pins,
+  and no other. A machine whose Playwright cache does not hold it downloads it once, on the first
+  run, with a one-line message. The machine's own Google Chrome is never launched.
 - `measure <url>` on the command line — the shape a README can show. It is
   `--base <url> --routes <url>`: it measures the page at that URL, and a URL that answers an HTTP
   error exits 2 rather than passing.
@@ -23,7 +23,8 @@ consumer has to do to run it.
 - A release path that publishes on a version tag with npm trusted publishing: OIDC, no stored
   publish token, `--provenance`, `--access public`.
 - CI on every pull request: types, lint, the suite that needs no browser, the measurement suite
-  in a real browser with the built command run on Node 22.18.0, gitleaks, and two contract
+  in a real browser with the built command run on Node 22.18.0, the built command run from an
+  empty browser cache so it installs and launches the pinned Chromium, gitleaks, and two contract
   tests — what the packed tarball carries, and what the release workflow is allowed to do.
 
 ## Changed

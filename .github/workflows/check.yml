@@ -38,9 +38,9 @@ jobs:
       - run: bun run lint
       - run: bun test
 
-  # The half of the suite that drives a real browser: the Google Chrome ubuntu-latest ships,
-  # or the pinned Chromium if an image stops carrying it. It also builds dist/ and runs the
-  # built command on the Node the package declares as its floor, which is what `npx` runs.
+  # The half of the suite that drives a real browser: the Chromium build playwright-core pins,
+  # never the Google Chrome ubuntu-latest ships. It also builds dist/ and runs the built
+  # command on the Node the package declares as its floor, which is what `npx` runs.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -56,6 +56,55 @@ jobs:
           bun --version
       - run: bun install --frozen-lockfile
       - run: bun run test:browser
+
+  # The path a clean machine takes, in a real browser rather than a stand-in: an empty
+  # Playwright cache, so the built command has to run Playwright's installer for the pinned
+  # Chromium (on the order of 150 MB) and then launch it on a fixture page. It must say that
+  # it is downloading, and the page must measure clean.
+  clean-machine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
+      - name: Install bun
+        run: |
+          set -euo pipefail
+          npm install -g bun@1.4.5
+          bun --version
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: The built command installs the pinned Chromium and measures a page with it
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/empty-playwright-cache"
+          rm -rf "$PLAYWRIGHT_BROWSERS_PATH"
+          site="$RUNNER_TEMP/site"
+          mkdir -p "$site"
+          cat > "$site/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>A clean machine</title>
+            </head>
+            <body>
+              <main>
+                <h1>A clean machine</h1>
+                <p>Measured with the Chromium this package pins.</p>
+              </main>
+            </body>
+          </html>
+          HTML
+          status=0
+          node dist/cli.js --dir "$site" --widths 390 --json "$RUNNER_TEMP/report.json" 2> "$RUNNER_TEMP/stderr.txt" || status=$?
+          cat "$RUNNER_TEMP/stderr.txt"
+          test "$status" -eq 0
+          grep -q "downloading the Chromium pinned by Playwright" "$RUNNER_TEMP/stderr.txt"
+          test -s "$RUNNER_TEMP/report.json"
 
   # Secrets are the one defect that a diff review cannot see, so they get their own gate.
   # The binary is pinned by version AND by the digest the release page publishes: a moved

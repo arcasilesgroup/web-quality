@@ -20,8 +20,8 @@ somebody's site.
   contrast, links, overlap, touch targets, alignment, reflow, tokens, layout shift, and the
   axe-core rules.
 - **A request the operator did not ask for.** The engine opens the pages it was given, probes
-  same-origin page links with an anonymous HEAD/GET, and, only on a machine with no usable browser,
-  runs Playwright's installer once for the Chromium build it pins. Anything that makes it reach another
+  same-origin page links with an anonymous HEAD/GET, and, only on a machine whose Playwright cache
+  does not hold the Chromium build it pins, runs Playwright's installer once for that build. Anything that makes it reach another
   origin, act with the project's session, or follow a redirect off the origin is a finding.
 - **Code execution out of a measured page.** axe-core's source is injected into the page under
   measurement, and the page is opened with the content security policy bypassed for that
@@ -36,7 +36,7 @@ somebody's site.
 
 - The accessibility or quality defects a page was measured and reported for. Those are findings,
   not vulnerabilities.
-- Defects in Google Chrome, Playwright or axe-core. Report those upstream; we will take the pin
+- Defects in Chromium, Playwright or axe-core. Report those upstream; we will take the pin
   bump when it lands.
 - Social engineering of a maintainer or of npm's account recovery.
 
@@ -53,11 +53,12 @@ Only the current major line receives security fixes; an older line is archived a
 - **No telemetry, no model, no account.** The process writes nothing outside the paths you name
   on the command line and Playwright's browser cache, and it contacts nothing except the pages and
   same-origin links it was asked to measure, and Playwright's download host for the first run on a
-  machine without a browser.
-- **The browser is pinned, and fetched once at most.** The Chromium build the `playwright-core`
-  version pins is used when Playwright's cache holds it, the system Chrome when it does not, and
-  only with neither is the pinned build downloaded, by Playwright's own installer. An air-gapped
-  machine needs Chrome, or that build copied into the cache.
+  machine without the pinned build.
+- **The browser is pinned, and fetched once at most.** The engine launches the Chromium build the
+  `playwright-core` version pins, and no other browser; the machine's own Google Chrome is never
+  launched. When Playwright's cache does not hold that build, Playwright's own installer downloads
+  it once. An air-gapped machine cannot measure until that build is copied into Playwright's cache
+  from a machine that has it.
 - **Nothing is waived.** There is no ignore file, no suppression comment and no baseline that
   turns a defect into a pass; `--baseline` reports how text moved since a previous run and gates
   nothing.

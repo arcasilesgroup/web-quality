@@ -3,15 +3,15 @@
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
 finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
 design — the only requests it makes are the pages it measures, the same-origin links on them, and
-the one-time download of its pinned browser on a machine that has no browser it can use.
+the one-time download of its pinned browser on a machine that does not hold it yet.
 
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
 ```
 
-Nothing to configure. The first run on a machine without Google Chrome downloads the Chromium build
-its Playwright version pins, once, into Playwright's cache; a machine that has Chrome, or has run it
-before, downloads nothing.
+Nothing to configure. The first run on a machine downloads the Chromium build its Playwright version
+pins, once, into Playwright's cache; every later run, and any machine that already holds that build,
+downloads nothing.
 
 ```console
 $ npx @arcasiles/web-quality measure https://www.w3.org/WAI/
@@ -118,16 +118,18 @@ your session.
 - run: npx @arcasiles/web-quality --dir dist
 ```
 
-The command needs a page it can open: build first, then measure. Google Chrome is preinstalled on
-GitHub's `ubuntu-latest` runner, so a job there downloads nothing; on an image without it, the first
-run downloads the pinned Chromium into Playwright's cache, which a CI cache can keep between runs.
+The command needs a page it can open: build first, then measure. The first run on a runner downloads
+the pinned Chromium into Playwright's cache, which a CI cache can keep between runs. A Google Chrome
+the image ships is never used.
 
 ## What it needs
 
-- **A browser, which it finds or fetches.** In order: the Chromium build pinned by the
-  `playwright-core` version this package depends on, if Playwright's cache already holds it; the
-  Google Chrome on the machine; and otherwise that pinned build, downloaded once with a one-line
-  message. An air-gapped machine needs Chrome, or the pinned build copied into Playwright's cache.
+- **The pinned browser, and no other.** It launches the Chromium build pinned by the
+  `playwright-core` version this package depends on, so one version of this package measures with
+  one engine on every machine. If Playwright's cache does not hold that build, the first run
+  downloads it once, with a one-line message. The machine's own Google Chrome is never launched. A
+  machine with no network and an empty cache cannot measure: copy the pinned build into
+  Playwright's cache from a machine that has it.
 - **Node 22.18.0 or newer**, or Bun. 22.18.0 is the first Node 22 that loads a
   `web-floor.config.ts` without a flag. `playwright-core` and `axe-core` arrive as ordinary
   dependencies; nothing else has to be installed.

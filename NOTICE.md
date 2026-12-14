@@ -16,9 +16,9 @@ texts travel with them in `node_modules`:
 | [playwright-core](https://github.com/microsoft/playwright) | Microsoft Corporation | Apache-2.0 | driving the browser, and installing the Chromium build it pins |
 | [axe-core](https://github.com/dequelabs/axe-core) | Deque Systems, Inc. | MPL-2.0 | the accessibility rules that markup can decide |
 
-No browser is distributed with this package or covered by its licence. The engine launches the
+No browser is distributed with this package or covered by its licence. The engine launches only the
 Chromium build Playwright pins, which Playwright's installer downloads into its own cache on first
-use, or the Google Chrome the machine already has, each under its own terms.
+use, under its own terms.
 
 ## Lineage
 

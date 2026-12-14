@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -98,8 +98,9 @@ describe("how it authenticates", () => {
   test("the registry call carries its provenance and its public access", () => {
     const publishing = steps.flatMap(linesOf).filter((line) => line.startsWith("npm publish"));
     expect(publishing).toHaveLength(1);
-    expect(publishing[0]).toContain("--provenance");
-    expect(publishing[0]).toContain("--access public");
+    const tokens = (publishing[0] ?? "").split(/\s+/);
+    expect(tokens).toContain("--provenance");
+    expect(tokens[tokens.indexOf("--access") + 1]).toBe("public");
   });
 
   test("the toolchain is measured against trusted publishing's floors before the registry call", () => {
@@ -119,10 +120,23 @@ describe("how it authenticates", () => {
 });
 
 describe("what it proves before it publishes", () => {
-  test("the tag and the manifest agree on the version", () => {
-    const guards = steps.filter((step) => linesOf(step).some((line) => line.includes("GITHUB_REF_NAME")));
-    expect(guards).toHaveLength(1);
-    expect(guards[0]?.run).toContain('require("./package.json").version');
+  test("a tag that is not `v` plus the manifest's version stops the run", () => {
+    const guard = steps.find((step) => step.name === "The tag names the version in the manifest");
+    expect(guard?.run).toBeDefined();
+    const scratch = mkdtempSync(join(tmpdir(), "web-quality-tag-"));
+    try {
+      writeFileSync(join(scratch, "package.json"), JSON.stringify({ name: "scratch", version: "3.4.5" }));
+      const stepWith = (tag: string): number | null =>
+        spawnSync("bash", ["-c", guard?.run ?? "exit 99"], {
+          cwd: scratch,
+          env: { ...process.env, GITHUB_REF_NAME: tag, GITHUB_SHA: "0".repeat(40) },
+        }).status;
+      expect(stepWith("v3.4.5")).toBe(0);
+      expect(stepWith("v3.4.6")).toBe(1);
+      expect(stepWith("3.4.5")).toBe(1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   test("the commit being released is on main, and one that is not stops the run", () => {

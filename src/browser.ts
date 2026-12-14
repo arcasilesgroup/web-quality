@@ -1,10 +1,10 @@
 // Where the browser and the accessibility engine come from.
 //
 // The browser is the Chromium build pinned by the `playwright-core` version in
-// package.json, so a version of this package always measures with the same engine. It is
-// installed on first use into Playwright's own cache, and never twice: a machine that
-// already holds the pinned build, or already has Google Chrome, downloads nothing.
-// axe-core's source is injected into the page rather than vendored.
+// package.json, and nothing else, so a version of this package always measures with the
+// same engine. It is installed on first use into Playwright's own cache, and never twice: a
+// machine that already holds the pinned build downloads nothing. The machine's own Google
+// Chrome is never launched. axe-core's source is injected into the page rather than vendored.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -14,8 +14,6 @@ import { chromium, type Browser, type LaunchOptions } from "playwright-core";
 
 /** The pinned build, in Chrome's own headless mode rather than the headless shell. */
 const PINNED: LaunchOptions = { channel: "chromium" };
-/** The Google Chrome a machine already has, used only when the pinned build is absent. */
-const SYSTEM_CHROME: LaunchOptions = { channel: "chrome" };
 
 /** The edges of the machine `openBrowser` touches, named so a test can stand in for them. */
 export interface BrowserSource {
@@ -36,7 +34,7 @@ function installPinned(): void {
     encoding: "utf8",
   });
   if (installed.status !== 0) {
-    throw new Error(`the pinned Chromium did not install (${installed.stderr.trim() || `exit ${String(installed.status)}`})`);
+    throw new Error(`the pinned Chromium did not install (${installed.stderr?.trim() || installed.error?.message || `exit ${String(installed.status)}`})`);
   }
 }
 
@@ -46,15 +44,10 @@ const MACHINE: BrowserSource = {
   installPinned,
 };
 
-/** The pinned Chromium if it is here, else the system Chrome, else the pinned one downloaded. */
+/** The pinned Chromium, installed first if Playwright's cache does not hold it yet. */
 export async function openBrowser(source: BrowserSource = MACHINE): Promise<Browser> {
-  if (source.pinnedIsInstalled()) return source.launch(PINNED);
-  try {
-    return await source.launch(SYSTEM_CHROME);
-  } catch {
-    source.installPinned();
-    return source.launch(PINNED);
-  }
+  if (!source.pinnedIsInstalled()) source.installPinned();
+  return source.launch(PINNED);
 }
 
 /** axe-core's minified source, read once, injected into each page the gate opens. */
