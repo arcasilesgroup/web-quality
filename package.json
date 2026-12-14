@@ -1,25 +1,67 @@
 {
-  "name": "@arcasiles/web-floor",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@arcasiles/web-quality",
+  "version": "1.0.0",
   "description": "The web quality floor: measured defects in a rendered page, with numbers and no opinions",
   "license": "Apache-2.0",
   "type": "module",
+  "homepage": "https://github.com/arcasilesgroup/web-quality#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arcasilesgroup/web-quality.git"
+  },
+  "bugs": {
+    "url": "https://github.com/arcasilesgroup/web-quality/issues"
+  },
+  "keywords": [
+    "accessibility",
+    "wcag",
+    "contrast",
+    "reflow",
+    "touch-target",
+    "quality",
+    "playwright",
+    "ci"
+  ],
+  "packageManager": "bun@1.4.5",
   "bin": {
-    "web-floor": "./src/cli.ts"
+    "web-floor": "./dist/cli.js",
+    "web-quality": "./dist/cli.js"
   },
   "exports": {
-    ".": "./src/floor.ts"
+    ".": {
+      "types": "./dist/floor.d.ts",
+      "default": "./dist/floor.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "src",
-    "README.md"
+    "dist",
+    "NOTICE.md",
+    "CHANGELOG.md"
   ],
-  "engines": {
-    "bun": ">=1.4.4"
+  "publishConfig": {
+    "access": "public"
   },
-  "peerDependencies": {
-    "axe-core": "^4.14.0",
-    "playwright-core": "^1.65.0"
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "dependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "oxlint": "1.97.0",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  },
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "prepack": "bun run build",
+    "test": "bun test",
+    "test:browser": "bun test ./tests/floor.browser.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src tests scripts",
+    "check": "bun run typecheck && bun run lint && bun test"
   }
 }

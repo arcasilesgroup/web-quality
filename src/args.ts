@@ -1,0 +1,152 @@
+// The command line, read before anything is measured: which pages, at which widths, by
+// which passes. Nothing here touches a browser or a file, so every refusal below is a
+// test in `tests/args.test.ts` rather than a run somebody has to remember to try.
+
+import { CHECKS, CHECK_SUMMARY, DEFAULT_WIDTHS, type CheckName } from "./types.ts";
+
+export interface Cli {
+  dir: string | null;
+  base: string | null;
+  routes: string[];
+  widths: number[];
+  /** Whether `--widths` named them, which the config is not allowed to override. */
+  widthsGiven: boolean;
+  checks: CheckName[];
+  level: "aa" | "aaa";
+  json: string | null;
+  baseline: string | null;
+  tokens: string | null;
+  quiet: boolean;
+  help: boolean;
+}
+
+/** A refusal the caller explains to the reader and exits 2 for: never a measured defect. */
+export class UsageError extends Error {}
+
+export const USAGE = `web-floor — the web quality floor: measured defects, no opinions
+
+  web-floor measure <url> [options]               one served page, the shape a README shows
+  web-floor --dir <folder> [options]              every .html under <folder>
+  web-floor --base <url> [--routes / /about …]    served output, one route per page
+
+What the page is measured against: WCAG 2.2 AA for contrast, targets and reflow; axe-core
+for the rules markup can decide; zero cumulative layout shift for the load.
+
+Options
+  --dir <folder>       measure every .html file below this folder
+  --base <url>         measure routes of a running server (serve the BUILD, not a dev server)
+  --routes <path…>     routes to measure with --base (default: /)
+  --widths <px…>       viewport widths (default: ${DEFAULT_WIDTHS.join(" ")})
+  --checks <name…>     passes to run (default: all of them)
+  --aaa                hold text to AAA (7:1, or 4.5:1 when large) instead of AA
+  --json <path>        write every finding and text anchor as JSON
+  --baseline <path>    after the run, say how many text runs moved since that JSON was written
+  --tokens <path>      a DTCG 2025.10 tokens file; every other colour on the page is a finding
+  --quiet              print only the findings and the summary
+  --help               this page
+
+Checks
+${CHECKS.map((check) => `  ${check.padEnd(13)} ${CHECK_SUMMARY[check]}`).join("\n")}
+
+A web-floor.config.* in the working directory is read on every run: its storage state always,
+its base URL and routes when no target is named, and its widths unless --widths is given. A
+flag overrides only the field it names.
+
+Exit codes
+  0  nothing to fix — a warning to confirm does not fail the run
+  1  one or more problems
+  2  a usage or configuration error, or a page that would not open`;
+
+/**
+ * `measure <url>` is the one form a reader types from a README, so it is read here as
+ * exactly what it is: `--base <url>` with the route list left at its default. Every
+ * other word on the line is an ordinary flag.
+ */
+function expandMeasure(argv: readonly string[]): readonly string[] {
+  if (argv[0] !== "measure") return argv;
+  const url = argv[1];
+  if (url === undefined || url.startsWith("--")) throw new UsageError("measure needs a URL: measure <url>");
+  return ["--base", url, ...argv.slice(2)];
+}
+
+const SCALAR_FLAGS = new Set(["dir", "base", "json", "baseline", "tokens"]);
+const LIST_FLAGS = new Set(["routes", "widths", "checks"]);
+
+/** Every flag read into a `Cli`, or the `UsageError` that explains why one was refused. */
+export function parseArgs(argv: readonly string[]): Cli {
+  const cli: Cli = {
+    dir: null,
+    base: null,
+    routes: [],
+    widths: [...DEFAULT_WIDTHS],
+    widthsGiven: false,
+    checks: [...CHECKS],
+    level: "aa",
+    json: null,
+    baseline: null,
+    tokens: null,
+    quiet: false,
+    help: false,
+  };
+  let pending: { name: string; values: string[] } | null = null;
+
+  const apply = (flag: { name: string; values: string[] }): void => {
+    if (flag.values.length === 0) throw new UsageError(`--${flag.name} needs a value`);
+    if (flag.name === "routes") cli.routes = flag.values;
+    else if (flag.name === "widths") {
+      cli.widths = flag.values.map(Number);
+      cli.widthsGiven = true;
+    } else if (flag.name === "checks") cli.checks = flag.values as CheckName[];
+    else if (flag.name === "dir") cli.dir = flag.values[0] ?? null;
+    else if (flag.name === "base") cli.base = flag.values[0] ?? null;
+    else if (flag.name === "json") cli.json = flag.values[0] ?? null;
+    else if (flag.name === "baseline") cli.baseline = flag.values[0] ?? null;
+    else if (flag.name === "tokens") cli.tokens = flag.values[0] ?? null;
+  };
+
+  for (const argument of expandMeasure(argv)) {
+    if (argument.startsWith("--")) {
+      if (pending !== null) apply(pending);
+      pending = null;
+      const name = argument.slice(2);
+      if (name === "aaa") cli.level = "aaa";
+      else if (name === "help") cli.help = true;
+      else if (name === "quiet") cli.quiet = true;
+      else if (SCALAR_FLAGS.has(name) || LIST_FLAGS.has(name)) pending = { name, values: [] };
+      else throw new UsageError(`unknown flag --${name}`);
+      continue;
+    }
+    if (pending === null) throw new UsageError(`stray argument "${argument}"`);
+    pending.values.push(argument);
+    if (SCALAR_FLAGS.has(pending.name)) {
+      apply(pending);
+      pending = null;
+    }
+  }
+  if (pending !== null) apply(pending);
+  return cli;
+}
+
+/** The lines the flags have to agree on before a browser opens. */
+export function validateArgs(cli: Cli): void {
+  if (cli.dir === null && cli.base === null) throw new UsageError("pass --dir <folder> or --base <url>");
+  if (cli.dir !== null && cli.base !== null) {
+    throw new UsageError("--dir and --base are two ways to say the same thing; pick one");
+  }
+  if (cli.widths.some((width) => !Number.isFinite(width) || width < 1)) {
+    throw new UsageError("--widths takes positive numbers");
+  }
+  const unknown = cli.checks.filter((check) => !CHECKS.includes(check));
+  if (unknown.length > 0) throw new UsageError(`unknown check(s): ${unknown.join(", ")}. Known: ${CHECKS.join(", ")}`);
+  if (cli.base !== null && !isHttpUrl(cli.base)) {
+    throw new UsageError(`--base must be an absolute http(s) URL, got "${cli.base}"`);
+  }
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    return /^https?:$/.test(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
