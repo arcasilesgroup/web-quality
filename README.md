@@ -2,8 +2,10 @@
 
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
 finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
-design — the only requests it makes are the pages it measures, the same-origin links on them, and
-the one-time download of its pinned browser on a machine that does not hold it yet.
+design — the requests it starts are the navigation to the page it measures, the same-origin links
+on it, and the one-time download of its pinned browser on a machine that does not hold it yet. The
+page itself loads whatever it references, CDN scripts and fonts included, as it does in any
+browser.
 
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
@@ -62,7 +64,7 @@ root of the origin, unless `--routes` names the pages.
 | Pass | What it measures | The floor |
 |---|---|---|
 | `contrast` | text against the ground actually painted behind it, sampled from a screenshot taken with the glyphs made transparent | WCAG 2.2 AA: 4.5:1, or 3:1 when large (`--aaa` asks 7:1) |
-| `links` | every same-origin page link, asked for the answer it gives from an anonymous probe, plus a fragment on the page being measured; another origin is never fetched | no HTTP 4xx or 5xx (a protected 401 or 403 counts as existing), no missing file, and the fragment on an id that page carries |
+| `links` | every same-origin page link, asked for the answer it gives from an anonymous probe, plus a fragment on the page being measured; the probe never fetches another origin | no HTTP 4xx or 5xx (a protected 401 or 403 counts as existing), no missing file, and the fragment on an id that page carries |
 | `overlap` | glyph rectangles of one run printed over another's | none: any shared paper is a finding |
 | `touch-target` | the box a finger actually gets, stretched links included | WCAG 2.5.8: 24×24 CSS px; targets inline in a sentence and undersized targets with a clear 24px circle are exempt, and a native control under 24px is a warning to confirm |
 | `alignment` | like containers in one row, by where their first ink starts relative to their own top edge | 1px of tolerance across a row |

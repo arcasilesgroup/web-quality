@@ -19,10 +19,14 @@ somebody's site.
   exits 0, without an operator having waived it. The floors are the ones the README lists:
   contrast, links, overlap, touch targets, alignment, reflow, tokens, layout shift, and the
   axe-core rules.
-- **A request the operator did not ask for.** The engine opens the pages it was given, probes
-  same-origin page links with an anonymous HEAD/GET, and, only on a machine whose Playwright cache
-  does not hold the Chromium build it pins, runs Playwright's installer once for that build. Anything that makes it reach another
-  origin, act with the project's session, or follow a redirect off the origin is a finding.
+- **A request the engine started that the operator did not ask for.** The engine itself makes
+  three kinds of request: one navigation per page it was given, which follows the redirects that
+  page answers as any browser does; an anonymous HEAD/GET for each same-origin page link, which
+  never follows a redirect; and, only on a machine whose Playwright cache does not hold the Chromium
+  build it pins, Playwright's installer for that build. Everything else a run fetches is the
+  measured page loading its own assets — CDN scripts, fonts, images, analytics — a request the page
+  makes, not the engine. Anything that makes the engine reach an origin on its own initiative, act
+  with the project's session, or let a link probe follow a redirect is a finding.
 - **Code execution out of a measured page.** axe-core's source is injected into the page under
   measurement, and the page is opened with the content security policy bypassed for that
   injection. A page that can use this to run code outside the browser context, or to reach the
@@ -51,9 +55,10 @@ Only the current major line receives security fixes; an older line is archived a
 ## How this package behaves, by design
 
 - **No telemetry, no model, no account.** The process writes nothing outside the paths you name
-  on the command line and Playwright's browser cache, and it contacts nothing except the pages and
-  same-origin links it was asked to measure, and Playwright's download host for the first run on a
-  machine without the pinned build.
+  on the command line and Playwright's browser cache. The requests it starts are the navigation to
+  each page you asked for, the anonymous same-origin link probes, and Playwright's download host on
+  the first run on a machine without the pinned build; the measured page then loads whatever it
+  references, as it does in any browser.
 - **The browser is pinned, and fetched once at most.** The engine launches the Chromium build the
   `playwright-core` version pins, and no other browser; the machine's own Google Chrome is never
   launched. When Playwright's cache does not hold that build, Playwright's own installer downloads
