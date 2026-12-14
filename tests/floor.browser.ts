@@ -553,12 +553,13 @@ function runPage(count: number): string {
 </html>`;
 }
 
-/** A page whose runs are hidden above 700px, so only the 320px pass reaches the ceiling. */
-function narrowRunPage(count: number): string {
+/** A page whose runs are hidden at and above `hiddenAbove`, so only the narrowest pass reaches
+ *  the ceiling. */
+function narrowRunPage(count: number, hiddenAbove: number): string {
   const runs = Array.from({ length: count }, (_, index) => `<span class="narrow">L${index}</span>`).join(" ");
   return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Narrow runs</title><style>@media (min-width: 700px) { .narrow { display: none } }</style></head>
+<head><meta charset="utf-8"><title>Narrow runs</title><style>@media (min-width: ${hiddenAbove}px) { .narrow { display: none } }</style></head>
 <body><main><p>${runs}</p></main></body>
 </html>`;
 }
@@ -998,7 +999,7 @@ describe("the command line", () => {
   test("--baseline names a capped reflow report that --widths left out", () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
     try {
-      writeFileSync(join(one, "narrow.html"), narrowRunPage(4100));
+      writeFileSync(join(one, "narrow.html"), narrowRunPage(4100, 700));
       const before = join(one, "before.json");
       expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--baseline", before);
@@ -1048,6 +1049,32 @@ describe("the command line", () => {
       expect(run.stdout).toContain(`the baseline ${before} left 100 of its 4000 unmeasured`);
       expect(run.stdout).not.toContain("this run measured");
       expect(run.stderr).toContain("1 problem(s) across 1 page measurement(s)");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline pairs the two 320px reports apart, one finding each", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "page.html"), narrowRunPage(4100, 350));
+      const before = join(one, "before.json");
+      const after = join(one, "after.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--json", after, "--baseline", before);
+      expect(run.status).toBe(1);
+      interface Written {
+        readonly page: string;
+        readonly width: number;
+        readonly findings: { readonly check: string }[];
+      }
+      const report = JSON.parse(readFileSync(after, "utf8")) as { pages: Written[]; findings: { readonly check: string }[] };
+      const at320 = report.pages.filter((page) => page.page === "page.html" && page.width === 320);
+      expect(at320).toHaveLength(2);
+      expect(at320.map((page) => page.findings.filter((finding) => finding.check === "coverage").length)).toEqual([1, 1]);
+      expect(report.findings).toHaveLength(2);
+      expect(report.findings.length).toBe(report.pages.reduce((sum, page) => sum + page.findings.length, 0));
+      expect(report.pages.filter((page) => page.width !== 320).flatMap((page) => page.findings)).toEqual([]);
     } finally {
       rmSync(one, { recursive: true, force: true });
     }
