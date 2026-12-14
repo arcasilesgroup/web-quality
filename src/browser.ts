@@ -25,16 +25,17 @@ export interface BrowserSource {
 const requireHere = createRequire(import.meta.url);
 
 /** Playwright's own installer, asked for the one browser this package launches. */
-function installPinned(): void {
+export function installPinned(): void {
   const version = (requireHere("playwright-core/package.json") as { version: string }).version;
   process.stderr.write(`web-floor: downloading the Chromium pinned by Playwright ${version}, once, into Playwright's cache…\n`);
   const installer = join(dirname(requireHere.resolve("playwright-core/package.json")), "cli.js");
-  const installed = spawnSync(process.execPath, [installer, "install", "--no-shell", "chromium"], {
-    stdio: ["ignore", "ignore", "pipe"],
+  const installed = spawnSync(process.execPath, [installer, "install", "--no-shell", "--no-progress", "chromium"], {
+    stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
   });
   if (installed.status !== 0) {
-    throw new Error(`the pinned Chromium did not install (${installed.stderr?.trim() || installed.error?.message || `exit ${String(installed.status)}`})`);
+    const said = `${installed.stdout ?? ""}\n${installed.stderr ?? ""}`.trim();
+    throw new Error(`the pinned Chromium did not install (${said || installed.error?.message || `exit ${String(installed.status)}`})`);
   }
 }
 

@@ -4,8 +4,11 @@
 // states: one package version measures with one engine, the Chromium its Playwright pins.
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Browser, LaunchOptions } from "playwright-core";
-import { openBrowser, type BrowserSource } from "../src/browser.ts";
+import { installPinned, openBrowser, type BrowserSource } from "../src/browser.ts";
 
 interface Machine {
   pinnedInCache: boolean;
@@ -51,7 +54,7 @@ describe("the browser a run gets", () => {
     expect(warm.installs()).toBe(0);
   });
 
-  test("an install that fails stops the run with the installer's own words, and launches nothing", async () => {
+  test("an install that fails stops the run and launches nothing", async () => {
     const offline = machine({ pinnedInCache: false, installFails: "the pinned Chromium did not install (getaddrinfo ENOTFOUND)" });
     await expect(openBrowser(offline.source)).rejects.toThrow("getaddrinfo ENOTFOUND");
     expect(offline.launches).toEqual([]);
@@ -63,4 +66,24 @@ describe("the browser a run gets", () => {
     expect(broken.launches).toEqual(["chromium"]);
     expect(broken.installs()).toBe(0);
   });
+});
+
+describe("Playwright's installer, when it cannot download", () => {
+  test("its own reason reaches the reader, not just an exit code", () => {
+    // Playwright reports an install failure on stdout as "Failed to install browsers" and exits 1;
+    // an unroutable download host and an empty cache make it fail for real, with no network.
+    const cache = mkdtempSync(join(tmpdir(), "web-quality-empty-cache-"));
+    const saved = { path: process.env["PLAYWRIGHT_BROWSERS_PATH"], host: process.env["PLAYWRIGHT_DOWNLOAD_HOST"] };
+    process.env["PLAYWRIGHT_BROWSERS_PATH"] = cache;
+    process.env["PLAYWRIGHT_DOWNLOAD_HOST"] = "http://127.0.0.1:1";
+    try {
+      expect(() => installPinned()).toThrow("Failed to install browsers");
+    } finally {
+      for (const [name, value] of [["PLAYWRIGHT_BROWSERS_PATH", saved.path], ["PLAYWRIGHT_DOWNLOAD_HOST", saved.host]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      rmSync(cache, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
