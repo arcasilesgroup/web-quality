@@ -3,8 +3,8 @@ name: check
 # by hand, in the order they would run them.
 #
 # Bun comes from npm rather than from a setup action, because a hosted runner already has
-# npm and the registry pins the version's integrity itself. That leaves exactly one action
-# in this workflow — the checkout — and one SHA to audit.
+# npm and the registry pins the version's integrity itself. The actions left — the checkout,
+# and Node for the job that runs the built command — are each pinned to one SHA to audit.
 on:
   pull_request:
   push:
@@ -38,27 +38,23 @@ jobs:
       - run: bun run lint
       - run: bun test
 
-  # The half of the suite that drives a real browser. It downloads none: the engine drives
-  # the system Chrome, which ubuntu-latest ships, so the check below fails loudly on an
-  # image that stopped carrying it rather than watching every measurement time out.
+  # The half of the suite that drives a real browser: the Google Chrome ubuntu-latest ships,
+  # or the pinned Chromium if an image stops carrying it. It also builds dist/ and runs the
+  # built command on the Node the package declares as its floor, which is what `npx` runs.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
       - name: Install bun
         run: |
           set -euo pipefail
           npm install -g bun@1.4.5
           bun --version
       - run: bun install --frozen-lockfile
-      - name: The system Chrome this suite drives is on the image
-        run: |
-          set -euo pipefail
-          google-chrome --version || {
-            echo "::error::ubuntu-latest no longer ships Google Chrome, and this floor downloads no browser of its own."
-            exit 1
-          }
       - run: bun run test:browser
 
   # Secrets are the one defect that a diff review cannot see, so they get their own gate.

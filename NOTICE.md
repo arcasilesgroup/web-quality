@@ -13,11 +13,12 @@ texts travel with them in `node_modules`:
 
 | Component | Author | Licence | What it is used for |
 |---|---|---|---|
-| [playwright-core](https://github.com/microsoft/playwright) | Microsoft Corporation | Apache-2.0 | driving the Google Chrome already on the machine |
+| [playwright-core](https://github.com/microsoft/playwright) | Microsoft Corporation | Apache-2.0 | driving the browser, and installing the Chromium build it pins |
 | [axe-core](https://github.com/dequelabs/axe-core) | Deque Systems, Inc. | MPL-2.0 | the accessibility rules that markup can decide |
 
-Google Chrome is not distributed with this package and is not covered by its licence. The engine
-launches the Chrome the machine already has, under Chrome's own terms.
+No browser is distributed with this package or covered by its licence. The engine launches the
+Chromium build Playwright pins, which Playwright's installer downloads into its own cache on first
+use, or the Google Chrome the machine already has, each under its own terms.
 
 ## Lineage
 

@@ -41,6 +41,11 @@ jobs:
             echo "::error::checked out $head, not the tagged $GITHUB_SHA — a release gates the revision it ships, or nothing."
             exit 1
           fi
+      # The Node the package declares as its floor, so the browser suite's run of the built
+      # command proves the artefact a consumer installs on the oldest Node it accepts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
       - name: Install bun
         run: |
           set -euo pipefail
@@ -87,6 +92,11 @@ jobs:
             echo "::error::$GITHUB_SHA is not an ancestor of main — a release ships reviewed history, or nothing."
             exit 1
           fi
+      # Any Node at or above the 22.14.0 trusted publishing requires; the guard below
+      # measures the one on PATH rather than trusting this pin.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
       - name: Install bun
         run: |
           set -euo pipefail
@@ -101,12 +111,14 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           bun run scripts/publish-floors.ts
       - run: bun install --frozen-lockfile
+      - run: bun run build
       # Packed once. The tarball published is the tarball asserted, byte for byte: a second
-      # pack would make the assertion describe a file that never shipped.
+      # pack would make the assertion describe a file that never shipped. Built above, so the
+      # pack runs no lifecycle script, and its file name is read from npm's JSON report.
       - name: Pack the tarball and list what is in it
         run: |
           set -euo pipefail
-          tarball="$(npm pack --silent)"
+          tarball="$(npm pack --ignore-scripts --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8"))[0].filename')"
           tar -tzf "$tarball" > "$RUNNER_TEMP/paths.txt"
           echo "TARBALL=$tarball" >> "$GITHUB_ENV"
       - name: The tarball carries only production files
@@ -116,9 +128,7 @@ jobs:
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           npm publish "./$TARBALL" --provenance --access public
-          {
-            echo "npm publish completed (OIDC trusted publishing, provenance attached)"
-            echo "Package: @arcasiles/web-quality@$(node -p 'require("./package.json").version')"
-            echo "Tarball: $TARBALL"
-            echo "CI run URL: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          } | tee publish-proof.txt
+          echo "npm publish completed (OIDC trusted publishing, provenance attached)"
+          echo "Package: @arcasiles/web-quality@$(node -p 'require("./package.json").version')"
+          echo "Tarball: $TARBALL"
+          echo "CI run URL: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

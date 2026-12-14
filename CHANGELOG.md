@@ -8,9 +8,13 @@ consumer has to do to run it.
 
 - `@arcasiles/web-quality`, published to npm, Apache-2.0, usable without any other Arcasiles
   product: `npx @arcasiles/web-quality measure <url>` runs on a clean machine with no
-  configuration and no browser download.
-- `measure <url>` on the command line — the shape a README can show. It is `--base <url>` with
-  the route list left at `/`, and it refuses a URL that is not there rather than passing.
+  configuration.
+- A browser pinned through the toolchain: the Chromium build the `playwright-core` version pins.
+  On a machine with neither it nor Google Chrome, the first run downloads it once into
+  Playwright's cache, with a one-line message; a machine with either downloads nothing.
+- `measure <url>` on the command line — the shape a README can show. It is
+  `--base <url> --routes <url>`: it measures the page at that URL, and a URL that answers an HTTP
+  error exits 2 rather than passing.
 - `web-quality` as a second command name beside `web-floor`. One binary, two names.
 - `dist/` as what the package ships: two bundles (the command and the library entry point) and
   the type declarations that describe them. `src/` no longer ships.
@@ -19,11 +23,13 @@ consumer has to do to run it.
 - A release path that publishes on a version tag with npm trusted publishing: OIDC, no stored
   publish token, `--provenance`, `--access public`.
 - CI on every pull request: types, lint, the suite that needs no browser, the measurement suite
-  in a real Chrome, gitleaks, and two contract tests — what the packed tarball carries, and
-  what the release workflow is allowed to do.
+  in a real browser with the built command run on Node 22.18.0, gitleaks, and two contract
+  tests — what the packed tarball carries, and what the release workflow is allowed to do.
 
 ## Changed
 
+- Node 22.18.0 is the floor, where a `web-floor.config.ts` loads without a flag. The release
+  workflow's own floor is the 22.14.0 npm trusted publishing requires.
 - The command line is parsed by `src/args.ts`, so every refusal is a test rather than a run
   somebody has to remember to try. The messages a reader sees are unchanged.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead

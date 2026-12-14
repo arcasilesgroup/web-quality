@@ -1,4 +1,4 @@
-// The run: open each page at each width in the system Chrome, measure, and hand back
+// The run: open each page at each width in one browser, measure, and hand back
 // what was measured. No judgement beyond the floors the standards name — this module
 // decides *what to look at* and *in what order*, never what a page should look like.
 
@@ -255,7 +255,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
 }
 
 /**
- * Measure every target at every width. One browser for the whole run: launching Chrome
+ * Measure every target at every width. One browser for the whole run: launching it
  * per page costs more than the measurement does.
  */
 export async function runFloor(options: FloorOptions): Promise<FloorResult> {

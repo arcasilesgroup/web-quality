@@ -2,7 +2,7 @@
 // which passes. Nothing here touches a browser or a file, so every refusal below is a
 // test in `tests/args.test.ts` rather than a run somebody has to remember to try.
 
-import { CHECKS, CHECK_SUMMARY, DEFAULT_WIDTHS, type CheckName } from "./types.ts";
+import { CHECKS, CHECK_SUMMARY, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
 
 export interface Cli {
   dir: string | null;
@@ -25,7 +25,7 @@ export class UsageError extends Error {}
 
 export const USAGE = `web-floor — the web quality floor: measured defects, no opinions
 
-  web-floor measure <url> [options]               one served page, the shape a README shows
+  web-floor measure <url> [options]               the one page at <url>, the shape a README shows
   web-floor --dir <folder> [options]              every .html under <folder>
   web-floor --base <url> [--routes / /about …]    served output, one route per page
 
@@ -59,14 +59,14 @@ Exit codes
 
 /**
  * `measure <url>` is the one form a reader types from a README, so it is read here as
- * exactly what it is: `--base <url>` with the route list left at its default. Every
- * other word on the line is an ordinary flag.
+ * exactly what it says: `--base <url> --routes <url>`, the page at that URL and no other.
+ * Every other word on the line is an ordinary flag.
  */
 function expandMeasure(argv: readonly string[]): readonly string[] {
   if (argv[0] !== "measure") return argv;
   const url = argv[1];
   if (url === undefined || url.startsWith("--")) throw new UsageError("measure needs a URL: measure <url>");
-  return ["--base", url, ...argv.slice(2)];
+  return ["--base", url, "--routes", url, ...argv.slice(2)];
 }
 
 const SCALAR_FLAGS = new Set(["dir", "base", "json", "baseline", "tokens"]);
@@ -149,4 +149,11 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The pages a served run opens: each route resolved against the base, `/` when none is named. */
+export function routesOf(cli: Cli): FloorTarget[] {
+  const base = cli.base ?? "";
+  const routes = cli.routes.length > 0 ? cli.routes : ["/"];
+  return routes.map((route) => ({ label: route, url: new URL(route, base).href }));
 }

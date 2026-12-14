@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type Cli, USAGE, UsageError, parseArgs, validateArgs } from "./args.ts";
+import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "./args.ts";
 import { readFloorConfig } from "./config.ts";
 import { runFloor } from "./floor.ts";
 import { readTokenColours } from "./tokens.ts";
@@ -36,12 +36,6 @@ function pagesIn(directory: string): FloorTarget[] {
     label: relative(root, file).split("\\").join("/"),
     url: pathToFileURL(file).href,
   }));
-}
-
-function routesOf(cli: Cli): FloorTarget[] {
-  const base = cli.base ?? "";
-  const routes = cli.routes.length > 0 ? cli.routes : ["/"];
-  return routes.map((route) => ({ label: route, url: new URL(route, base).href }));
 }
 
 function isWarning(finding: Finding): boolean {

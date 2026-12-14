@@ -10,8 +10,8 @@
 // defects as well, and a test that demanded one finding per page would be asserting
 // against the standards rather than against this code.
 //
-// Not part of `bun test`: this drives the system Chrome, and the suite has to pass on a
-// machine that has none. `bun run web-floor:test` runs it, and CI runs that.
+// Not part of `bun test`: this drives a real browser, and that suite has to pass on a
+// machine that has none. `bun run test:browser` runs it, and CI runs that.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -22,7 +22,10 @@ import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
 import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type PageReport } from "../src/types.ts";
 
-const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+const PACKAGE_ROOT = join(import.meta.dir, "..");
+const CLI = join(PACKAGE_ROOT, "src", "cli.ts");
+/** The command `npx` runs: the bundle, started by its own shebang, on the Node on PATH. */
+const BUILT_CLI = join(PACKAGE_ROOT, "dist", "cli.js");
 const WIDTHS = [390, 820];
 const LAYOUT_CHECKS = CHECKS.filter((check) => check !== "axe");
 
@@ -857,4 +860,40 @@ describe("the command line", () => {
     expect(cli("--target", "8").status).toBe(2);
     expect(cli().status).toBe(2);
   });
+});
+
+describe("the built command, on Node", () => {
+  beforeAll(() => {
+    const built = spawnSync(process.execPath, ["run", "build"], { cwd: PACKAGE_ROOT, encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`bun run build failed:\n${built.stderr}`);
+  }, 120_000);
+
+  function built(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(BUILT_CLI, args, { cwd: PACKAGE_ROOT, encoding: "utf8" });
+    return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  }
+
+  test("--help prints the usage page and exits 0", () => {
+    const run = built("--help");
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("measure <url>");
+  });
+
+  test("a page that breaks nothing exits 0 after every pass", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-node-"));
+    try {
+      writeFileSync(join(one, "sound.html"), soundPage());
+      const run = built("--dir", one, "--widths", "390");
+      expect(run.stdout).toContain("web-floor: 2 page measurement(s), 0 problems.");
+      expect(run.status).toBe(0);
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test("a page that breaks a floor exits 1 and prints the finding", () => {
+    const run = built("--dir", root, "--checks", "contrast", "--widths", "390");
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("FAIL contrast.html @390px");
+  }, 180_000);
 });

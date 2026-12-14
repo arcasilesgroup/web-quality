@@ -21,13 +21,14 @@ bun install
 bun run typecheck     # tsc --noEmit
 bun run lint          # oxlint, warnings fail
 bun test              # no browser: the command line, the wording, the decoder, the package
-bun run test:browser  # the measurements themselves, in the system Chrome
+bun run test:browser  # the measurements in a real browser, and the built command on Node
 bun run build         # dist/: the two bundles and their declarations
 ```
 
 Bun runs the source directly, so there is no watch mode to configure: `bun src/cli.ts --dir dist`
-is the development loop. The published package runs on Node; a change that reaches a Node API
-Bun does not have will fail the browser suite, which runs the built command.
+is the development loop. The published package runs on Node 22.18.0 or newer: the browser suite
+builds dist/ and runs `dist/cli.js` through its own shebang on the `node` on PATH — `--help`, a sound
+page and a defect page — and CI runs it on 22.18.0, so a change Node cannot run fails there.
 
 ## Where a change goes
 
@@ -54,7 +55,8 @@ deliberate:
 - **`bun test`** runs on a machine with no browser. It decides the command line, the wording and
   the standard behind every finding, the PNG decoder, the configuration reader, and two contract
   tests: what the packed tarball carries, and what the release workflow is allowed to do.
-- **`bun run test:browser`** drives the system Chrome against fixture pages. It is slower, and it is
+- **`bun run test:browser`** drives a real browser against fixture pages, and the built command on
+  Node. It is slower, and it is
   the half that proves the measurements are measurements.
 
 ## Releasing
@@ -67,7 +69,8 @@ name it exactly.
 3. Tag the merge commit — annotated, `v1.2.3` — and push the tag.
 
 `release.yml` then runs every gate again on that commit, refuses if the tag and the manifest
-disagree, packs the tarball once, asserts what is in it, and publishes it with `--provenance`
+disagree, checks that the Node and npm on the runner meet trusted publishing's floors (22.14.0
+and 11.5.1), builds and packs the tarball once, asserts what is in it, and publishes it with `--provenance`
 through npm trusted publishing. Nothing else may publish, and **no publish token exists**: it is
 OIDC or nothing.
 

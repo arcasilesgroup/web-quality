@@ -43,11 +43,16 @@ export function unmet(versions: Readonly<Record<keyof typeof FLOORS, string>>): 
 }
 
 if (import.meta.main) {
-  const npmVersion = execFileSync("npm", ["--version"], { encoding: "utf8" });
-  const problems = unmet({ node: process.versions.node, npm: npmVersion });
+  // Both asked of the binaries on PATH, the ones `npm publish` runs on: this script runs
+  // under Bun, whose `process.versions.node` describes Bun, not the Node that publishes.
+  const versions = {
+    node: execFileSync("node", ["--version"], { encoding: "utf8" }).trim(),
+    npm: execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(),
+  };
+  const problems = unmet(versions);
   if (problems.length > 0) {
     for (const problem of problems) console.error(`::error::${problem}`);
     process.exit(1);
   }
-  console.log(`node ${process.versions.node} and npm ${npmVersion.trim()} can publish with provenance.`);
+  console.log(`node ${versions.node} and npm ${versions.npm} on PATH can publish with provenance.`);
 }

@@ -1,13 +1,16 @@
 // The release workflow is a contract with npm, not just a script: npm's trusted publisher
 // is bound to this file's name and to the `npm` environment, provenance only exists if the
 // publish job may mint an OIDC token, and one stored publish token would undo the point of
-// all of it. Every clause is asserted here so a rename or a permission edit fails a pull
-// request instead of a release.
+// all of it. Every clause is asserted here, on the parsed document, so a permission edit
+// fails a pull request instead of a release.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import { unmet } from "../scripts/publish-floors.ts";
 
 interface Step {
   readonly name?: string;
@@ -28,27 +31,34 @@ interface Workflow {
 }
 
 const workflowsAt = resolve(import.meta.dir, "..", ".github", "workflows");
-const releaseAt = resolve(workflowsAt, "release.yml");
-const releaseText = readFileSync(releaseAt, "utf8");
-const release = parse(releaseText) as Workflow;
+const workflowAt = (name: string): Workflow => parse(readFileSync(resolve(workflowsAt, name), "utf8")) as Workflow;
+const release = workflowAt("release.yml");
 const publish = release.jobs["publish"];
 const steps = publish?.steps ?? [];
 
-/** Every command the publish job runs, in order, as one searchable list. */
-const publishCommands = steps.flatMap((step) => (step.run === undefined ? [] : [step.run]));
+/** The shell lines a step runs, without the comments around them. */
+function linesOf(step: Step): string[] {
+  return (step.run ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+}
+
+/** Whether a step invokes a command, as the line itself or inside a `$(…)` capture. */
+function invokes(step: Step, command: string): boolean {
+  return linesOf(step).some((line) => line.startsWith(command) || line.includes(`$(${command}`));
+}
+
+/** Where in the publish job the first step that invokes a command sits, or -1. */
+const stepInvoking = (command: string): number => steps.findIndex((step) => invokes(step, command));
 
 describe("the file npm's trusted publisher is bound to", () => {
-  test("is this one, at this path", () => {
-    // The publisher is configured with a repository and a workflow file name. Moving or
-    // renaming this file silently breaks every later release.
-    expect(releaseAt.endsWith(resolve(".github", "workflows", "release.yml"))).toBe(true);
-    expect(readFileSync(releaseAt, "utf8")).toBe(releaseText);
-  });
-
   test("is the only workflow that publishes", () => {
     const publishers = readdirSync(workflowsAt)
       .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
-      .filter((name) => readFileSync(resolve(workflowsAt, name), "utf8").includes("npm publish"));
+      .filter((name) =>
+        Object.values(workflowAt(name).jobs).some((job) => (job.steps ?? []).some((step) => invokes(step, "npm publish"))),
+      );
     expect(publishers).toEqual(["release.yml"]);
   });
 });
@@ -86,33 +96,63 @@ describe("how it authenticates", () => {
   });
 
   test("the registry call carries its provenance and its public access", () => {
-    const publishing = publishCommands.filter((command) => command.includes("npm publish"));
+    const publishing = steps.flatMap(linesOf).filter((line) => line.startsWith("npm publish"));
     expect(publishing).toHaveLength(1);
     expect(publishing[0]).toContain("--provenance");
     expect(publishing[0]).toContain("--access public");
   });
 
-  test("the registry client is at or above the floor trusted publishing requires", () => {
-    expect(publishCommands.some((command) => command.includes("scripts/publish-floors.ts"))).toBe(true);
-    expect(publishCommands.some((command) => command.includes("npm install -g npm@11.19.1"))).toBe(true);
+  test("the toolchain is measured against trusted publishing's floors before the registry call", () => {
+    const guardAt = stepInvoking("bun run scripts/publish-floors.ts");
+    expect(guardAt).toBeGreaterThanOrEqual(0);
+    expect(stepInvoking("npm publish")).toBeGreaterThan(guardAt);
+  });
+
+  test("the floors are npm's published ones: npm 11.5.1 and Node 22.14.0", () => {
+    // https://docs.npmjs.com/trusted-publishers — the independent source of both numbers.
+    expect(unmet({ node: "v22.14.0", npm: "11.5.1" })).toEqual([]);
+    expect(unmet({ node: "v22.13.1", npm: "11.19.1" })).toEqual([
+      "node v22.13.1 is below 22.14.0, which an npm publish with provenance requires",
+    ]);
+    expect(unmet({ node: "v24.0.0", npm: "11.5.0" })).toHaveLength(1);
   });
 });
 
 describe("what it proves before it publishes", () => {
   test("the tag and the manifest agree on the version", () => {
-    const guards = publishCommands.filter((command) => command.includes("GITHUB_REF_NAME"));
+    const guards = steps.filter((step) => linesOf(step).some((line) => line.includes("GITHUB_REF_NAME")));
     expect(guards).toHaveLength(1);
-    expect(guards[0]).toContain('require("./package.json").version');
+    expect(guards[0]?.run).toContain('require("./package.json").version');
   });
 
-  test("the commit being released is on main", () => {
-    expect(publishCommands.some((command) => command.includes("merge-base --is-ancestor"))).toBe(true);
+  test("the commit being released is on main, and one that is not stops the run", () => {
+    const ancestry = steps.find((step) => step.name === "The released revision is on main");
+    expect(ancestry?.run).toBeDefined();
+    const scratch = mkdtempSync(join(tmpdir(), "web-quality-ancestry-"));
+    const git = (cwd: string, ...args: string[]): string =>
+      spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { cwd, encoding: "utf8" }).stdout.trim();
+    try {
+      const origin = join(scratch, "origin");
+      const clone = join(scratch, "clone");
+      spawnSync("git", ["init", "-q", "-b", "main", origin]);
+      git(origin, "commit", "-q", "--allow-empty", "-m", "on main");
+      spawnSync("git", ["clone", "-q", origin, clone]);
+      const reviewed = git(clone, "rev-parse", "HEAD");
+      git(clone, "commit", "-q", "--allow-empty", "-m", "never merged");
+      const unreviewed = git(clone, "rev-parse", "HEAD");
+      const stepWith = (sha: string): number | null =>
+        spawnSync("bash", ["-c", ancestry?.run ?? "exit 99"], { cwd: clone, env: { ...process.env, GITHUB_SHA: sha } }).status;
+      expect(stepWith(reviewed)).toBe(0);
+      expect(stepWith(unreviewed)).toBe(1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   test("the tarball is asserted after it is packed and before it is published", () => {
-    const packAt = publishCommands.findIndex((command) => command.includes("npm pack"));
-    const assertAt = publishCommands.findIndex((command) => command.includes("scripts/tarball.ts"));
-    const publishAt = publishCommands.findIndex((command) => command.includes("npm publish"));
+    const packAt = stepInvoking("npm pack");
+    const assertAt = stepInvoking("bun run scripts/tarball.ts");
+    const publishAt = stepInvoking("npm publish");
     expect(packAt).toBeGreaterThanOrEqual(0);
     expect(assertAt).toBeGreaterThan(packAt);
     expect(publishAt).toBeGreaterThan(assertAt);

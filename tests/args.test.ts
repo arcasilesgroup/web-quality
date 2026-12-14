@@ -2,7 +2,7 @@
 // Every refusal is asserted here, so `src/cli.ts` only has to print what it is told.
 
 import { describe, expect, test } from "bun:test";
-import { USAGE, UsageError, parseArgs, validateArgs } from "../src/args.ts";
+import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "../src/args.ts";
 import { CHECKS, DEFAULT_WIDTHS } from "../src/types.ts";
 
 /** The error message of a refused line, or a failure naming what was accepted instead. */
@@ -37,17 +37,20 @@ describe("the defaults", () => {
 });
 
 describe("measure <url>", () => {
-  test("is --base with the route list left at its default", () => {
+  test("measures the page at that URL, not the root of its origin", () => {
     const cli = parseArgs(["measure", "https://www.w3.org/WAI/"]);
-    expect(cli.base).toBe("https://www.w3.org/WAI/");
-    expect(cli.routes).toEqual([]);
     expect(() => validateArgs(cli)).not.toThrow();
+    expect(routesOf(cli).map((target) => target.url)).toEqual(["https://www.w3.org/WAI/"]);
   });
 
-  test("still reads the flags that follow it", () => {
+  test("a path that does not exist is the page asked for, so the run can refuse it", () => {
+    const cli = parseArgs(["measure", "https://example.com/typo"]);
+    expect(routesOf(cli).map((target) => target.url)).toEqual(["https://example.com/typo"]);
+  });
+
+  test("still reads the flags that follow it, and --routes replaces the page", () => {
     const cli = parseArgs(["measure", "https://example.com/", "--routes", "/", "/about", "--quiet"]);
-    expect(cli.base).toBe("https://example.com/");
-    expect(cli.routes).toEqual(["/", "/about"]);
+    expect(routesOf(cli).map((target) => target.url)).toEqual(["https://example.com/", "https://example.com/about"]);
     expect(cli.quiet).toBe(true);
   });
 
@@ -88,6 +91,12 @@ describe("reading a line of flags", () => {
     expect(cli.dir).toBe("dist");
     expect(cli.json).toBe("out.json");
     expect(cli.quiet).toBe(true);
+  });
+
+  test("--base without --routes measures the root of the origin", () => {
+    expect(routesOf(parseArgs(["--base", "https://example.com/app/"])).map((target) => target.url)).toEqual([
+      "https://example.com/",
+    ]);
   });
 
   test("a list flag gathers until the next flag", () => {

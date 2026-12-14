@@ -2,23 +2,28 @@
 
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
 finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
-design — the only requests it makes are the pages it measures and the same-origin links on them.
+design — the only requests it makes are the pages it measures, the same-origin links on them, and
+the one-time download of its pinned browser on a machine that has no browser it can use.
 
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
 ```
 
-Nothing to configure, no browser to download: it drives the Google Chrome already on the machine.
+Nothing to configure. The first run on a machine without Google Chrome downloads the Chromium build
+its Playwright version pins, once, into Playwright's cache; a machine that has Chrome, or has run it
+before, downloads nothing.
 
 ```console
 $ npx @arcasiles/web-quality measure https://www.w3.org/WAI/
-ok   / @320px
-ok   / @390px
-     warning · touch-target · / @390px · input[type=checkbox] measures 13×13px; native control under
-     24px: confirm the browser default is unstyled or enlarge it
+FAIL https://www.w3.org/WAI/ @320px
+     overlap · https://www.w3.org/WAI/ @320px · ul > li:nth-of-type(1) > a "Skip to Content" prints
+     over ul > li.opt:nth-of-type(3) > a "All Translations" (77×4px shared)
 …
-web-floor: 4 page measurement(s), 0 problems, 1 warning(s) to confirm.
+web-floor: 254 problem(s) across 5 page measurement(s). Fix the page; there is no waiver.
 ```
+
+Five measurements: the four default widths, and the reflow pass at 320px. The counts are the page's
+on the day this was run; the page changes, and so do they.
 
 Exit code `0` means nothing to fix, `1` means at least one defect, `2` means the command line or
 the page could not be read. Every finding names the page, the width, the measurement and the floor
@@ -48,8 +53,9 @@ npx web-quality --base http://127.0.0.1:4399 --routes / /about /pricing
 npx web-quality --dir dist
 ```
 
-`measure <url>` is exactly `--base <url>` with the route list left at `/`. A page that is not there
-is an error (exit 2), never a silent pass.
+`measure <url>` is exactly `--base <url> --routes <url>`: the page at that URL and no other. A page
+that is not there is an error (exit 2), never a silent pass. `--base` on its own measures `/`, the
+root of the origin, unless `--routes` names the pages.
 
 ## What it measures
 
@@ -113,15 +119,17 @@ your session.
 ```
 
 The command needs a page it can open: build first, then measure. Google Chrome is preinstalled on
-GitHub's `ubuntu-latest` runner, so a job needs nothing else; on any other machine, install Chrome
-the way that machine installs software. No browser is ever downloaded by this package.
+GitHub's `ubuntu-latest` runner, so a job there downloads nothing; on an image without it, the first
+run downloads the pinned Chromium into Playwright's cache, which a CI cache can keep between runs.
 
 ## What it needs
 
-- **Google Chrome on the machine.** The engine drives the system Chrome through Playwright's
-  `channel: "chrome"`, so it works on an air-gapped machine and on a CI image that already ships
-  one.
-- **Node 22.14.0 or newer**, or Bun. `playwright-core` and `axe-core` arrive as ordinary
+- **A browser, which it finds or fetches.** In order: the Chromium build pinned by the
+  `playwright-core` version this package depends on, if Playwright's cache already holds it; the
+  Google Chrome on the machine; and otherwise that pinned build, downloaded once with a one-line
+  message. An air-gapped machine needs Chrome, or the pinned build copied into Playwright's cache.
+- **Node 22.18.0 or newer**, or Bun. 22.18.0 is the first Node 22 that loads a
+  `web-floor.config.ts` without a flag. `playwright-core` and `axe-core` arrive as ordinary
   dependencies; nothing else has to be installed.
 
 ## Why the measurements are these measurements
@@ -149,13 +157,13 @@ bun install
 bun run typecheck    # tsc --noEmit
 bun run lint         # oxlint, warnings fail
 bun test             # the suite that needs no browser, plus the package contract tests
-bun run test:browser # the same measurements, in a real Chrome, against fixture pages
+bun run test:browser # the same measurements, in a real browser, and the built command on Node
 bun run build        # dist/, the two bundles and their declarations
 ```
 
 `bun test` deliberately runs without a browser: it decides the command line, the wording of every
-finding, the PNG decoder and what the tarball carries. `bun run test:browser` is the half that needs
-Chrome, and it is one page per defect — each defect page is the sound page with exactly one edit, so
+finding, the PNG decoder, which browser a run gets, and what the tarball carries. `bun run
+test:browser` is the half that needs a browser, and it is one page per defect — each defect page is the sound page with exactly one edit, so
 a passing run proves the defect fires and that nothing else fired with it.
 
 Releases are cut by pushing a version tag; see [CONTRIBUTING.md](CONTRIBUTING.md).

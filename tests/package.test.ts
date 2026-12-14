@@ -10,7 +10,6 @@ import { absences, complaint, packedFiles, refusals } from "../scripts/tarball.t
 const root = resolve(import.meta.dir, "..");
 const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
   name: string;
-  version: string;
   private?: boolean;
   license: string;
   bin: Record<string, string>;
@@ -63,7 +62,6 @@ describe("what the manifest promises", () => {
 
   test("the package is the public identity this release claims", () => {
     expect(manifest.name).toBe("@arcasiles/web-quality");
-    expect(manifest.version).toBe("1.0.0");
     expect(manifest.private).toBeUndefined();
   });
 });
