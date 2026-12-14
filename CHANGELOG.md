@@ -40,9 +40,9 @@ consumer has to do to run it.
   its own target. A config that loaded under `@arcasiles/web-floor` with an extra key or a relative
   base now stops the run instead of measuring a page nobody listed.
 - A page carrying more than 4000 runs of text gets a failing `coverage` finding from the two
-  passes that read them, `contrast` and `overlap`, or from `--baseline`, which compares the anchors
-  they produce: the finding names the cap, the number of runs left unmeasured and the consumers it
-  applies to. The anchors written by `--json` carry that count and the ceiling under
+  passes that read them, `contrast` and `overlap`, carrying the cap and the number of runs left
+  unmeasured. `--baseline` fails the run for exactly the reports it compares whose anchors the
+  ceiling cut short, and the anchors written by `--json` carry that count and the ceiling under
   `measurements.truncation`, so the JSON alone reports the truncation without failing the run. A
   run that selected only passes reading something else, and a page under the ceiling, are
   unchanged.

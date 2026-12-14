@@ -46,8 +46,6 @@ interface Settings {
   readonly tokenColours: ReadonlySet<string> | null;
   /** The project's storage state path, or null when the run is anonymous. */
   readonly storageState: string | null;
-  /** Whether the caller compares the anchors this run writes. */
-  readonly comparesAnchors: boolean;
 }
 
 function anchors(data: LayoutData): TextAnchor[] {
@@ -210,10 +208,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
 
     const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
     const findings: Finding[] = [];
-    const consumers = [
-      ...(["overlap", "contrast"] as const).filter((check) => settings.checks.has(check)),
-      ...(settings.comparesAnchors ? ["the baseline comparison"] : []),
-    ];
+    const consumers = (["overlap", "contrast"] as const).filter((check) => settings.checks.has(check));
     if (data.unmeasuredRuns > 0 && consumers.length > 0) {
       findings.push({
         check: "coverage",
@@ -291,7 +286,6 @@ export async function runFloor(options: FloorOptions): Promise<FloorResult> {
         ? null
         : new Set(options.tokens.map((colour) => colour.toLowerCase())),
     storageState: options.storageState ?? null,
-    comparesAnchors: options.comparesAnchors ?? false,
   };
   if (options.targets.length === 0) throw new Error("no page to measure");
   if (options.widths.length === 0) throw new Error("no width to measure at");

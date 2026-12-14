@@ -553,6 +553,16 @@ function runPage(count: number): string {
 </html>`;
 }
 
+/** A page whose runs are hidden above 700px, so only the 320px pass reaches the ceiling. */
+function narrowRunPage(count: number): string {
+  const runs = Array.from({ length: count }, (_, index) => `<span class="narrow">L${index}</span>`).join(" ");
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Narrow runs</title><style>@media (min-width: 700px) { .narrow { display: none } }</style></head>
+<body><main><p>${runs}</p></main></body>
+</html>`;
+}
+
 describe("the collector's ceiling on stored text runs", () => {
   test("says how many runs it did not store, and none when the page fits", async () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
@@ -968,6 +978,41 @@ describe("the command line", () => {
       rmSync(one, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("--baseline says nothing about a capped page the baseline does not hold", () => {
+    const written = mkdtempSync(join(tmpdir(), "web-floor-runs-before-"));
+    const measured = mkdtempSync(join(tmpdir(), "web-floor-runs-after-"));
+    try {
+      writeFileSync(join(written, "few-runs.html"), runPage(20));
+      expect(cliIn(written, "--dir", ".", "--checks", "links", "--widths", "390", "--json", "before.json").status).toBe(0);
+      writeFileSync(join(measured, "many-runs.html"), runPage(4100));
+      const run = cliIn(measured, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", join(written, "before.json"));
+      expect(run.status).toBe(0);
+      expect(run.stdout).not.toContain("coverage");
+      expect(run.stdout).not.toContain("baseline ·");
+    } finally {
+      rmSync(written, { recursive: true, force: true });
+      rmSync(measured, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline names a capped reflow report that --widths left out", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "narrow.html"), narrowRunPage(4100));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--baseline", before);
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain(
+        "coverage · narrow.html @320px · the collector measured 4000 runs of text and left 100 unmeasured, so the baseline comparison measured part of this page",
+      );
+      expect(run.stdout).not.toContain("narrow.html @1440px · the collector");
+      expect(run.stderr).toContain("1 problem(s) across 2 page measurement(s)");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
 
   test("an unknown flag, a waived standard, or no page at all exits 2 without measuring", () => {
     expect(cli("--nope").status).toBe(2);

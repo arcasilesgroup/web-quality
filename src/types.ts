@@ -91,9 +91,6 @@ export interface FloorOptions {
   readonly tokens?: readonly string[] | null;
   /** The project's own Playwright storage state, holding session cookies for every page. */
   readonly storageState?: string | null;
-  /** Whether the caller compares the anchors this run writes, which the coverage finding names
-   *  among the consumers a ceiling truncates. */
-  readonly comparesAnchors?: boolean;
   /** Called once per page and width as it finishes, so a long run shows progress. */
   readonly onPage?: (report: PageReport) => void;
 }

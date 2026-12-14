@@ -42,24 +42,43 @@ function isWarning(finding: Finding): boolean {
   return finding.severity === "warning";
 }
 
+/** One finding as a reader reads it: the pass, the page, the width, and what was measured. */
+function findingLine(finding: Finding): string {
+  const mark = isWarning(finding) ? "warning · " : "";
+  return `     ${mark}${finding.check} · ${finding.page} @${finding.width}px · ${finding.message}\n`;
+}
+
 function printPage(report: PageReport, quiet: boolean): void {
   const warnings = report.findings.filter(isWarning).length;
   const state = report.findings.length === 0 ? "ok  " : report.findings.length === warnings ? "warn" : "FAIL";
   if (!quiet) process.stdout.write(`${state} ${report.page} @${report.width}px\n`);
-  for (const finding of report.findings) {
-    const mark = isWarning(finding) ? "warning · " : "";
-    process.stdout.write(`     ${mark}${finding.check} · ${finding.page} @${finding.width}px · ${finding.message}\n`);
-  }
+  for (const finding of report.findings) process.stdout.write(findingLine(finding));
 }
 
-/** How many text runs moved between two runs, by the anchors the JSON carries. */
-function compareAnchors(baseline: unknown, current: readonly PageReport[]): string[] {
+/**
+ * How many text runs moved since the baseline, by the anchors the JSON carries, and whether
+ * the anchors it compares cover the whole page: a report cut short by the text-run ceiling is
+ * part of a page, and comparing it says nothing about the runs the ceiling left out.
+ */
+function compareAnchors(baseline: unknown, current: readonly PageReport[]): { findings: Finding[]; lines: string[] } {
   const remembered = (baseline as { pages?: { page: string; width: number; measurements?: { anchors?: TextAnchor[] } }[] }).pages;
-  if (!Array.isArray(remembered)) return ["baseline: the file carries no pages; nothing to compare"];
+  if (!Array.isArray(remembered)) {
+    return { findings: [], lines: ["baseline: the file carries no pages; nothing to compare"] };
+  }
+  const findings: Finding[] = [];
   const lines: string[] = [];
   for (const report of current) {
     const before = remembered.find((entry) => entry.page === report.page && entry.width === report.width);
     if (!before?.measurements?.anchors) continue;
+    const truncation = report.measurements.truncation;
+    if (truncation !== undefined) {
+      findings.push({
+        check: "coverage",
+        page: report.page,
+        width: report.width,
+        message: `the collector measured ${truncation.textRunCeiling} runs of text and left ${truncation.unmeasuredRuns} unmeasured, so the baseline comparison measured part of this page`,
+      });
+    }
     const anchors = new Map(before.measurements.anchors.map((anchor) => [anchor.key, anchor]));
     let moved = 0;
     let gone = 0;
@@ -78,7 +97,7 @@ function compareAnchors(baseline: unknown, current: readonly PageReport[]): stri
     const total = report.measurements.anchors.length;
     lines.push(`baseline · ${report.page} @${report.width}px · ${moved} of ${total} text runs moved (${gone} gone, ${created} new)`);
   }
-  return lines;
+  return { findings, lines };
 }
 
 async function main(): Promise<number> {
@@ -104,7 +123,6 @@ async function main(): Promise<number> {
     contrastLevel: cli.level,
     tokens: cli.tokens === null ? null : readTokenColours(cli.tokens),
     storageState,
-    comparesAnchors: cli.baseline !== null,
     onPage: (report) => printPage(report, cli.quiet),
   });
 
@@ -112,14 +130,19 @@ async function main(): Promise<number> {
     writeFileSync(cli.json, `${JSON.stringify({ pages: result.pages, findings: result.findings }, null, 2)}\n`);
     if (!cli.quiet) process.stdout.write(`\nwritten: ${cli.json}\n`);
   }
+  const compared: Finding[] = [];
   if (cli.baseline !== null) {
     const baseline = JSON.parse(readFileSync(cli.baseline, "utf8")) as unknown;
-    for (const line of compareAnchors(baseline, result.pages)) process.stdout.write(`${line}\n`);
+    const comparison = compareAnchors(baseline, result.pages);
+    compared.push(...comparison.findings);
+    for (const finding of comparison.findings) process.stdout.write(findingLine(finding));
+    for (const line of comparison.lines) process.stdout.write(`${line}\n`);
   }
 
   const measured = result.pages.length;
-  const problems = result.findings.filter((finding) => !isWarning(finding));
-  const warnings = result.findings.length - problems.length;
+  const every = [...result.findings, ...compared];
+  const problems = every.filter((finding) => !isWarning(finding));
+  const warnings = every.length - problems.length;
   if (problems.length > 0) {
     process.stderr.write(`\nweb-floor: ${problems.length} problem(s) across ${measured} page measurement(s). Fix the page; there is no waiver.\n`);
     return 1;

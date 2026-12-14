@@ -76,16 +76,16 @@ always runs at 320 whatever the widths are.
 
 Every pass reads one collector, which stores at most 4000 runs of text so a pathological page
 cannot hang the pairwise overlap scan. `contrast` and `overlap` are the two passes that read those
-runs, and `--baseline` compares the anchors they produce, so those are the consumers a ceiling
-truncates. A page that reaches it gets a failing `coverage` finding from the ones this run uses,
-carrying the cap, the number of runs left unmeasured and the consumers it names. The passes that
-read something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` —
+runs, so a page that reaches the ceiling gets a failing `coverage` finding from whichever of them
+this run selected, carrying the cap and the number of runs left unmeasured. The passes that read
+something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` —
 measured the whole page and report nothing about the ceiling.
 
 The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
 unmeasured and the ceiling that produced it — so a reader of the JSON can see that the anchors are
-a prefix and not the page. `--json` on its own reports that and changes no exit code; only a
-consumer that compares, such as `--baseline`, fails the run.
+a prefix and not the page. `--json` on its own reports that and changes no exit code. `--baseline`
+compares anchors, so it fails the run for exactly the reports it compares whose anchors were cut
+short — the 320px reflow report included.
 
 ## Options
 
@@ -98,7 +98,7 @@ consumer that compares, such as `--baseline`, fails the run.
 | `--checks <name…>` | passes to run (default: all of them) |
 | `--aaa` | hold text to AAA (7:1, or 4.5:1 when large) instead of AA |
 | `--json <path>` | write every finding and the position of every run of text |
-| `--baseline <path>` | after the run, say how many text runs moved since that JSON was written |
+| `--baseline <path>` | how many text runs moved since that JSON was written; fails the run only when the anchors it compares were cut short by the text-run ceiling |
 | `--tokens <path>` | a DTCG tokens file; every colour the page paints that it does not define is a finding |
 | `--quiet` | print only the findings and the summary |
 | `--help` | the full usage page |

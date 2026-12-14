@@ -60,5 +60,5 @@ Only the current major line receives security fixes; an older line is archived a
   it once. An air-gapped machine cannot measure until that build is copied into Playwright's cache
   from a machine that has it.
 - **Nothing is waived.** There is no ignore file, no suppression comment and no baseline that
-  turns a defect into a pass; `--baseline` reports how text moved since a previous run and gates
-  nothing.
+  turns a defect into a pass; `--baseline` reports how text moved since a previous run, and fails
+  the run only when the anchors it compares were cut short by the text-run ceiling.
