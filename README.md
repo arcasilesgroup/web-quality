@@ -1,0 +1,188 @@
+# @arcasiles/web-quality
+
+Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
+finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
+design — the requests it starts are one navigation per page and width it measures plus one for the
+reflow pass, a HEAD per same-origin page link at each width (a GET when the server answers 405),
+and the one-time download of its pinned browser on a machine that does not hold it yet. The page
+itself loads whatever it references, third-party scripts and fonts included, as it does in any
+browser.
+
+```bash
+npx @arcasiles/web-quality measure https://www.w3.org/WAI/
+```
+
+Nothing to configure. The first run on a machine downloads the Chromium build its Playwright version
+pins, once, into Playwright's cache; every later run, and any machine that already holds that build,
+downloads nothing.
+
+```console
+$ npx @arcasiles/web-quality measure https://www.w3.org/WAI/
+FAIL https://www.w3.org/WAI/ @320px
+     overlap · https://www.w3.org/WAI/ @320px · ul > li:nth-of-type(1) > a "Skip to Content" prints
+     over ul > li.opt:nth-of-type(3) > a "All Translations" (77×4px shared)
+…
+web-floor: 254 problem(s) across 5 page measurement(s). Fix the page; there is no waiver.
+```
+
+Five measurements: the four default widths, and the reflow pass at 320px. The counts are the page's
+on the day this was run; the page changes, and so do they.
+
+Exit code `0` means nothing to fix, `1` means at least one defect, `2` means the command line or
+the page could not be read. Every finding names the page, the width, the measurement and the floor
+it missed. Nothing is waived and nothing is suppressed.
+
+## Install
+
+```bash
+npm install --save-dev @arcasiles/web-quality
+```
+
+The package installs two names that run the same command: `web-quality` and `web-floor`. Both are
+present because the tool shipped inside AI Engineering as `web-floor` first; the alias keeps a
+script that already calls it working. Its own messages still say `web-floor`, the name it shipped
+under, so a search in a CI log finds the same word whichever name started the run.
+
+## Three ways to say what to measure
+
+```bash
+# one served page — the form a README shows
+npx web-quality measure http://127.0.0.1:4399/
+
+# a running build, one route per page (serve the BUILD, not a dev server)
+npx web-quality --base http://127.0.0.1:4399 --routes / /about /pricing
+
+# a folder of built HTML, opened as files
+npx web-quality --dir dist
+```
+
+`measure <url>` is exactly `--base <url> --routes <url>`: the page at that URL and no other. A page
+that is not there is an error (exit 2), never a silent pass. `--base` on its own measures `/`, the
+root of the origin, unless `--routes` names the pages.
+
+## What it measures
+
+| Pass | What it measures | The floor |
+|---|---|---|
+| `contrast` | text against the ground actually painted behind it, sampled from a screenshot taken with the glyphs made transparent | WCAG 2.2 AA: 4.5:1, or 3:1 when large (`--aaa` asks 7:1) |
+| `links` | every same-origin page link, asked for the answer it gives from an anonymous probe, plus a fragment on the page being measured; the probe never fetches another origin | no HTTP 4xx or 5xx (a protected 401 or 403 counts as existing), no missing file, and the fragment on an id that page carries |
+| `overlap` | glyph rectangles of one run printed over another's | none: any shared paper is a finding |
+| `touch-target` | the box a finger actually gets, stretched links included | WCAG 2.5.8: 24×24 CSS px; targets inline in a sentence and undersized targets with a clear 24px circle are exempt, and a native control under 24px is a warning to confirm |
+| `alignment` | like containers in one row, by where their first ink starts relative to their own top edge | 1px of tolerance across a row |
+| `reflow` | sideways scroll at 320px, with and without WCAG 1.4.12 text spacing; horizontal clipping under `overflow: hidden` | none |
+| `tokens` | the colours the page declares, when `--tokens` names a DTCG file; the pass is off without one | every colour the page paints is in the tokens file |
+| `vitals` | cumulative layout shift for the load; largest contentful paint reported, never gated | CLS 0 |
+| `axe` | axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, at every width and again in forced colours | axe's own thresholds |
+
+`--checks <name…>` selects passes; `--widths` defaults to `320 390 820 1440`, and the reflow pass
+always runs at 320 whatever the widths are.
+
+Every pass reads one collector, which stores at most 4000 runs of text so a pathological page
+cannot hang the pairwise overlap scan. `contrast` and `overlap` are the two passes that read those
+runs, so a page that reaches the ceiling gets a failing `coverage` finding from whichever of them
+this run selected, carrying the cap and the number of runs left unmeasured. The passes that read
+something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` —
+measured the whole page and report nothing about the ceiling.
+
+The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
+unmeasured and the ceiling that produced it — so a reader of the JSON can see that the anchors are
+a prefix and not the page. Each page report there also names the pass that produced it, `measure`
+or `reflow`, because a default run writes two reports at 320px, and `--baseline` requires that
+field: a file whose entries do not name a pass — any baseline written by `@arcasiles/web-floor` —
+is refused before anything is measured rather than half-compared, and has to be re-recorded with
+`--json` from this version. A file that cannot be read or parsed, or an entry missing a field the
+comparison reads, stops the same way.
+`--json` on its own reports the truncation and changes no exit code. `--baseline` pairs a report
+with the entry of the same page, width and pass, compares the anchors, and fails the run for
+exactly the reports it compares when either side's anchors were cut short — the 320px reflow report
+included. A report with no entry in the baseline is printed as such rather than left out of the
+comparison in silence.
+
+## Options
+
+| Flag | What it does |
+|---|---|
+| `--dir <folder>` | measure every `.html` file below this folder |
+| `--base <url>` | measure routes of a running server |
+| `--routes <path…>` | routes to measure with `--base` (default: `/`) |
+| `--widths <px…>` | viewport widths (default: `320 390 820 1440`) |
+| `--checks <name…>` | passes to run (default: all of them) |
+| `--aaa` | hold text to AAA (7:1, or 4.5:1 when large) instead of AA |
+| `--json <path>` | write every finding, and each page report with the pass that produced it, its width and every run of text |
+| `--baseline <path>` | how many text runs moved since that JSON was written; fails the run only when either side's anchors were cut short by the text-run ceiling |
+| `--tokens <path>` | a DTCG tokens file; every colour the page paints that it does not define is a finding |
+| `--quiet` | print only the findings and the summary |
+| `--help` | the full usage page |
+
+## A project can declare what it measures
+
+`web-floor.config.json` (or `.js`, `.mjs`, `.ts`) in the working directory is read on every run:
+
+```json
+{
+  "base": "http://127.0.0.1:4399/",
+  "routes": ["/", "/about", "/pricing"],
+  "widths": [390, 1440],
+  "storageState": ".auth/state.json"
+}
+```
+
+Its base URL and route list apply when the command line names no target, its widths unless
+`--widths` is given, and its optional `storageState` file always. A flag overrides only the field it
+names: `--base` still picks up the config's routes and session. A key it does not declare is refused
+by file and by key, with the key that was probably meant, and so is a `base` that is not an absolute
+http(s) URL — the file is named, not a flag the file's author never typed. The storage state is the
+project's own Playwright session — the cookies a signed-in browser carries, never credentials this
+engine writes — so keep it out of git and never commit it.
+
+Links are probed in their own anonymous context, so a link such as `/logout` can never act with
+your session.
+
+## In CI
+
+```yaml
+- run: npx @arcasiles/web-quality --dir dist
+```
+
+The command needs a page it can open: build first, then measure. The first run on a runner downloads
+the pinned Chromium into Playwright's cache, which a CI cache can keep between runs. A Google Chrome
+the image ships is never used.
+
+## What it needs
+
+- **The pinned browser, and no other.** It launches the Chromium build pinned by the
+  `playwright-core` version this package depends on, so one version of this package measures with
+  one engine on every machine. If Playwright's cache does not hold that build, the first run
+  downloads it once, with a one-line message. The machine's own Google Chrome is never launched. A
+  machine with no network and an empty cache cannot measure: copy the pinned build into
+  Playwright's cache from a machine that has it.
+- **Node 22.18.0 or newer**, or Bun. 22.18.0 is the first Node 22 that loads a
+  `web-floor.config.ts` without a flag. `playwright-core` and `axe-core` arrive as ordinary
+  dependencies; nothing else has to be installed.
+
+## Why the measurements are these measurements
+
+- **The ground is sampled, not inferred.** A token system cannot predict the colour of a photograph
+  under a caption. The screenshot is taken with `-webkit-text-fill-color: transparent`, which is
+  paint-only: no box moves, and the crop holds ground and nothing else. Each crop's fifth percentile
+  against the ink is used, so grain does not read as a defect and a dark patch under a heading still
+  does.
+- **Glyph rectangles, not element boxes.** Boxes overlap constantly and mean nothing.
+- **Two device pixels per CSS pixel.** At 1×, antialiasing fuses ink and ground into the same
+  colours exactly when they are close — the case a contrast floor exists to catch.
+- **Bands, never one tall capture.** A tall page times a 2× scale runs past the compositor's texture
+  limit and comes back stitched, and every coordinate then points at a pixel it does not describe.
+- **Pinned chrome never moves the document.** `position: fixed` chrome is hidden, not returned to
+  static: it is out of flow, so static would push the whole document down after the coordinates
+  were collected, which reports a misaligned page nobody has. `position: sticky` chrome is already
+  in flow, so it is returned to static and simply stops painting over the band.
+- **CLS is measured for the load only**, before the page is walked, and LCP is never a gate: a shared
+  runner's CPU jitter makes a millisecond budget red on Tuesday and green on Thursday.
+
+## Development
+
+Setup, the two test suites and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+Apache-2.0. Third-party components are attributed in [NOTICE.md](NOTICE.md).

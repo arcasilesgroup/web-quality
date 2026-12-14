@@ -1,0 +1,134 @@
+name: release
+# One door: a version tag. A tag is an act — a workflow that publishes on a branch push
+# turns every merge into a deployment — and the version in the manifest decides what the
+# tag means. `v1.0.0` and `"version": "1.0.0"` must agree, or the run stops before
+# anything is packed.
+#
+# Authentication is OIDC, never a secret. The `npm` environment is the trusted publisher
+# npm is configured to accept for this file, the `id-token: write` permission is the token
+# it exchanges, and `--provenance` is the attestation that comes back. There is no
+# NPM_TOKEN here and none may be added: npm's own trusted publishing exists to remove it,
+# and a stored publish token is exactly what a compromised runner would take.
+on:
+  push:
+    tags: ["v*"]
+
+# Raised per job, never for the whole workflow: only the publish job needs to mint a token.
+permissions:
+  contents: read
+
+# A release is never interrupted: a superseded run must not stop between `npm pack` and
+# `npm publish`, and a queue behind it is the correct behaviour for one door.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The same gates a pull request passes, run again on the commit the tag names: a tag can
+  # be pushed at a commit whose check never finished, and what ships is what was measured.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: The checkout is the tagged commit
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::checked out $head, not the tagged $GITHUB_SHA — a release gates the revision it ships, or nothing."
+            exit 1
+          fi
+      # The Node the package declares as its floor, so the browser suite's run of the built
+      # command proves the artefact a consumer installs on the oldest Node it accepts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
+      - name: Install bun
+        run: |
+          set -euo pipefail
+          npm install -g bun@1.4.5
+          bun --version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun test
+      - run: bun run test:browser
+
+  # Nothing below can be undone: a published version is deprecated, never deleted. Every
+  # check that can run before the registry call runs before it.
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The environment npm's trusted publisher is bound to. It is also where a required
+    # reviewer lives, if the owner wants the press to be human: the job waits, and the
+    # environment's settings decide that, not this file.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # the OIDC token npm exchanges for a provenance attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # the ancestry check below needs main's history, not one commit
+      - name: The tag names the version in the manifest
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::$GITHUB_REF_NAME does not name $version — the tag and package.json have to agree on what is being released."
+            exit 1
+          fi
+          echo "Releasing $version from $GITHUB_REF_NAME at $GITHUB_SHA"
+      - name: The released revision is on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::$GITHUB_SHA is not an ancestor of main — a release ships reviewed history, or nothing."
+            exit 1
+          fi
+      # Any Node at or above the 22.14.0 trusted publishing requires; the guard below
+      # measures the one on PATH rather than trusting this pin.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
+      - name: Install bun
+        run: |
+          set -euo pipefail
+          npm install -g bun@1.4.5
+          bun --version
+      - name: The registry client can publish with provenance
+        run: |
+          set -euo pipefail
+          # Unprivileged and pinned: installing over /usr/local needs root, and the npm
+          # that ships on the image is older than trusted publishing requires.
+          npm install -g npm@11.19.1 --prefix "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          bun run scripts/publish-floors.ts
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      # Packed once. The tarball published is the tarball asserted, byte for byte: a second
+      # pack would make the assertion describe a file that never shipped. Built above, so the
+      # pack runs no lifecycle script, and its file name is read from npm's JSON report.
+      - name: Pack the tarball and list what is in it
+        run: |
+          set -euo pipefail
+          tarball="$(npm pack --ignore-scripts --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8"))[0].filename')"
+          tar -tzf "$tarball" > "$RUNNER_TEMP/paths.txt"
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+      - name: The tarball carries only production files
+        run: bun run scripts/tarball.ts --list "$RUNNER_TEMP/paths.txt"
+      - name: Publish to npm with provenance
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          npm publish "./$TARBALL" --provenance --access public
+          echo "npm publish completed (OIDC trusted publishing, provenance attached)"
+          echo "Package: @arcasiles/web-quality@$(node -p 'require("./package.json").version')"
+          echo "Tarball: $TARBALL"
+          echo "CI run URL: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

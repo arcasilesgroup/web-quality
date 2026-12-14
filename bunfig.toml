@@ -1,0 +1,4 @@
+[install]
+# A lockfile that resolves the same way twice: every dependency is written at an exact
+# version, so an install is a replay rather than a negotiation.
+exact = true

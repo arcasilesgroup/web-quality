@@ -1,0 +1,177 @@
+// What a measurement means, in words. No browser here: each function takes numbers and
+// returns findings, so the wording and the standards it applies are asserted directly.
+
+import { describe, expect, test } from "bun:test";
+import type { LayoutData } from "../src/collect.ts";
+import {
+  alignmentFindings,
+  isPageLink,
+  linkFindings,
+  overlapFindings,
+  reflowFindings,
+  targetFindings,
+  tokenFindings,
+  withoutFragment,
+} from "../src/rules.ts";
+
+const where = { page: "/pricing", width: 390 };
+
+/** A page measurement with nothing on it, so each test adds only what it is about. */
+function layout(overrides: Partial<LayoutData>): LayoutData {
+  return {
+    url: "https://example.test/pricing",
+    viewportWidth: 390,
+    scrollWidth: 390,
+    runs: [],
+    unmeasuredRuns: 0,
+    overlaps: [],
+    smallTargets: [],
+    misalignedRows: [],
+    clipped: [],
+    links: [],
+    ids: [],
+    colours: [],
+    ...overrides,
+  };
+}
+
+function link(href: string, selector = "a.cta"): { selector: string; href: string; url: string } {
+  return { selector, href, url: new URL(href, "https://example.test/pricing").href };
+}
+
+describe("which links the floor resolves", () => {
+  test("a page is resolved: a bare path, a directory and an .html file", () => {
+    for (const url of ["https://a.test/", "https://a.test/about/", "https://a.test/about.html"]) {
+      expect(isPageLink(new URL(url))).toBe(true);
+    }
+  });
+
+  test("an asset, another protocol and a mailto are not pages", () => {
+    expect(isPageLink(new URL("https://a.test/logo.png"))).toBe(false);
+    expect(isPageLink(new URL("mailto:team@a.test"))).toBe(false);
+  });
+
+  test("the fragment is dropped, because it is never requested", () => {
+    expect(withoutFragment("https://a.test/pricing#plans")).toBe("https://a.test/pricing");
+  });
+});
+
+describe("broken links", () => {
+  test("an HTTP 4xx that is not a protected route is a finding naming the answer", () => {
+    const page = layout({ links: [link("/gone")] });
+    const answers = new Map([["https://example.test/gone", 404]]);
+    const findings = linkFindings(page, answers, where);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toBe('a.cta links to "/gone", which answered HTTP 404');
+  });
+
+  test("a protected 401 or 403 counts as existing: the page is there, the probe is not allowed", () => {
+    const page = layout({ links: [link("/admin"), link("/members")] });
+    const answers = new Map([
+      ["https://example.test/admin", 401],
+      ["https://example.test/members", 403],
+    ]);
+    expect(linkFindings(page, answers, where)).toEqual([]);
+  });
+
+  test("a link that did not answer at all says so, rather than reading as clean", () => {
+    const page = layout({ links: [link("/slow")] });
+    const findings = linkFindings(page, new Map([["https://example.test/slow", null]]), where);
+    expect(findings[0]?.message).toBe('a.cta links to "/slow", which did not answer');
+  });
+
+  test("a fragment no element carries is a finding; a carried one is not", () => {
+    const page = layout({ links: [link("/pricing#plans")], ids: ["features"] });
+    const findings = linkFindings(page, new Map([["https://example.test/pricing", 200]]), where);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toContain("no element on this page carries that anchor");
+
+    const carried = layout({ links: [link("/pricing#plans")], ids: ["plans"] });
+    expect(linkFindings(carried, new Map([["https://example.test/pricing", 200]]), where)).toEqual([]);
+  });
+
+  test("another origin is never reported: the floor measures the pages it was given", () => {
+    const page = layout({ links: [link("https://elsewhere.test/"), link("/logo.png")] });
+    expect(linkFindings(page, new Map(), where)).toEqual([]);
+  });
+
+  test("a local file that is not there is named as a missing file, not as an HTTP answer", () => {
+    const page = layout({
+      url: "file:///tmp/site/index.html",
+      links: [{ selector: "a.doc", href: "missing.html", url: "file:///tmp/site/missing.html" }],
+    });
+    const findings = linkFindings(page, new Map([["file:///tmp/site/missing.html", 404]]), where);
+    expect(findings[0]?.message).toBe('a.doc links to "missing.html", which is not a file on disk');
+  });
+});
+
+describe("colours the token file does not define", () => {
+  test("each one is reported once, with the tokens file as the reference", () => {
+    const findings = tokenFindings(["#ff0000", "#00ff00"], new Set(["#00ff00"]), where);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toBe("#ff0000 is painted on the page and is not in the tokens file");
+  });
+});
+
+describe("controls a finger cannot hit", () => {
+  test("an authored target names its box and the floor it missed", () => {
+    const page = layout({ smallTargets: [{ selector: "button.close", text: "Close", w: 16, h: 16, native: false }] });
+    const findings = targetFindings(page, where);
+    expect(findings[0]?.severity).toBeUndefined();
+    expect(findings[0]?.message).toBe('button.close "Close" measures 16×16px; the floor is 24×24px');
+  });
+
+  test("a native control is a warning to confirm: the browser may have sized it", () => {
+    const page = layout({ smallTargets: [{ selector: "input[type=checkbox]", text: "", w: 13, h: 13, native: true }] });
+    const findings = targetFindings(page, where);
+    expect(findings[0]?.severity).toBe("warning");
+    expect(findings[0]?.message).toContain("native control under 24px: confirm the browser default is unstyled");
+  });
+});
+
+describe("like containers in one row", () => {
+  test("the one that starts lower is named against the one that starts higher, with the gap", () => {
+    const page = layout({
+      misalignedRows: [
+        { parent: ".cards", least: ".card:first", most: ".card:last", leastInk: 12, mostInk: 20, spread: 8 },
+      ],
+    });
+    expect(alignmentFindings(page, where)[0]?.message).toBe(
+      ".card:last starts its first line 8px lower than .card:first (20px vs 12px from their own top edge, siblings in .cards)",
+    );
+  });
+});
+
+describe("text printed over text", () => {
+  test("the finding quotes both runs and the paper they share", () => {
+    const page = layout({ overlaps: [{ first: 'h1 "Title"', second: 'p.lead "Lead"', overlapW: 120, overlapH: 18 }] });
+    expect(overlapFindings(page, where)[0]?.message).toBe('h1 "Title" prints over p.lead "Lead" (120×18px shared)');
+  });
+});
+
+describe("reflow at 320px", () => {
+  test("a page that scrolls sideways is a finding, with the width it happened at", () => {
+    const findings = reflowFindings({ scrollsSideways: true, scrollsWithTextSpacing: false, clipped: [] }, where);
+    expect(findings[0]?.message).toBe("the page scrolls sideways at 390px");
+  });
+
+  test("a page that only scrolls once the reader applies text spacing is a different finding", () => {
+    const findings = reflowFindings({ scrollsSideways: false, scrollsWithTextSpacing: true, clipped: [] }, where);
+    expect(findings[0]?.message).toBe(
+      "the page scrolls sideways at 390px once the reader applies WCAG 1.4.12 text spacing",
+    );
+  });
+
+  test("a box that hides its own overflow never scrolls the page, and is still reported", () => {
+    const findings = reflowFindings({
+      scrollsSideways: false,
+      scrollsWithTextSpacing: false,
+      clipped: [{ selector: ".caption", hidden: 40, visible: 60 }],
+    }, where);
+    expect(findings[0]?.message).toBe(".caption hides 40px of its own content under overflow:hidden (60px visible)");
+  });
+
+  test("a page that survives both is clean", () => {
+    expect(reflowFindings({ scrollsSideways: false, scrollsWithTextSpacing: false, clipped: [] }, where)).toEqual([]);
+  });
+});
