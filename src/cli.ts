@@ -55,18 +55,22 @@ function printPage(report: PageReport, quiet: boolean): void {
   for (const finding of report.findings) process.stdout.write(findingLine(finding));
 }
 
-/** One report the baseline file holds, as much of it as a comparison reads. */
+/** One report the baseline file holds, already validated: nothing in it can throw when compared. */
 interface Remembered {
   readonly page: string;
   readonly width: number;
-  readonly pass?: PassName;
-  readonly measurements?: { readonly anchors?: readonly TextAnchor[]; readonly truncation?: Truncation };
+  readonly pass: PassName;
+  readonly measurements: { readonly anchors: readonly TextAnchor[]; readonly truncation?: Truncation };
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * The entries a `--baseline` file holds, read and validated before anything is measured: a run that
  * cannot compare has nothing to learn from a browser, and a refused baseline must not turn a
- * measured run's own exit code into a usage error.
+ * measured run's own exit code into a usage error. Every field the comparison reads is checked
+ * here, so the comparison itself works on numbers and strings rather than on unchecked JSON.
  */
 function readBaseline(file: string): Remembered[] {
   let text: string;
@@ -81,16 +85,51 @@ function readBaseline(file: string): Remembered[] {
   } catch (error) {
     throw new Error(`${file}: the baseline is not JSON (${error instanceof Error ? error.message : String(error)})`);
   }
-  const pages = (parsed as { pages?: unknown }).pages;
-  if (!Array.isArray(pages)) throw new Error(`${file}: the baseline carries no pages, so there is nothing to compare`);
-  for (const entry of pages as (Remembered | null)[]) {
-    if (entry?.pass === "measure" || entry?.pass === "reflow") continue;
-    const named = typeof entry?.page === "string" ? `the entry for ${entry.page} @${entry.width}px` : "an entry";
-    throw new Error(
-      `${file}: ${named} records no pass, so nothing can be paired with it; re-record the baseline with this version's --json`,
-    );
+  if (!isRecord(parsed)) throw new Error(`${file}: the baseline is not a JSON object, so there is nothing to compare`);
+  const pages = parsed["pages"];
+  if (!Array.isArray(pages)) throw new Error(`${file}: the baseline carries no pages array, so there is nothing to compare`);
+  return pages.map((entry, position) => readEntry(entry, position, file));
+}
+
+function readEntry(entry: unknown, position: number, file: string): Remembered {
+  const label =
+    isRecord(entry) && typeof entry["page"] === "string" && typeof entry["width"] === "number"
+      ? `the entry for ${entry["page"]} @${entry["width"]}px`
+      : `entry ${position + 1}`;
+  const refused = (detail: string): Error =>
+    new Error(`${file}: ${label} ${detail}; re-record the baseline with this version's --json`);
+  if (!isRecord(entry)) throw refused("is not a page report");
+  const { page, width, pass, measurements } = entry;
+  if (typeof page !== "string") throw refused("records no page");
+  if (typeof width !== "number" || !Number.isFinite(width)) throw refused("records no width");
+  if (pass !== "measure" && pass !== "reflow") throw refused("records no pass, so nothing can be paired with it");
+  if (!isRecord(measurements)) throw refused("records no measurements");
+  const { anchors, truncation } = measurements;
+  if (!Array.isArray(anchors)) throw refused("records no anchor list");
+  const checked: TextAnchor[] = [];
+  for (const anchor of anchors as unknown[]) {
+    if (!isRecord(anchor) || typeof anchor["key"] !== "string" || typeof anchor["x"] !== "number" || typeof anchor["y"] !== "number") {
+      throw refused(`records an anchor that is not a key with an x and a y: ${JSON.stringify(anchor)}`);
+    }
+    checked.push({ key: anchor["key"], x: anchor["x"], y: anchor["y"] });
   }
-  return pages as Remembered[];
+  if (truncation === undefined) return { page, width, pass, measurements: { anchors: checked } };
+  if (
+    !isRecord(truncation) ||
+    typeof truncation["unmeasuredRuns"] !== "number" ||
+    typeof truncation["textRunCeiling"] !== "number"
+  ) {
+    throw refused(`records a truncation without a count and a ceiling: ${JSON.stringify(truncation)}`);
+  }
+  return {
+    page,
+    width,
+    pass,
+    measurements: {
+      anchors: checked,
+      truncation: { unmeasuredRuns: truncation["unmeasuredRuns"], textRunCeiling: truncation["textRunCeiling"] },
+    },
+  };
 }
 
 /**
@@ -110,7 +149,7 @@ function compareAnchors(
     const before = remembered.find(
       (entry) => entry.page === report.page && entry.width === report.width && entry.pass === report.pass,
     );
-    if (!before?.measurements?.anchors) {
+    if (before === undefined) {
       lines.push(`baseline · ${report.page} @${report.width}px ${report.pass} · no entry in ${baselineName}, so nothing was compared`);
       continue;
     }

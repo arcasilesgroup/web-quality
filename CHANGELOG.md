@@ -51,10 +51,11 @@ consumer has to do to run it.
   the ceiling, are unchanged.
 - A baseline is read and validated before anything is measured, so a run that cannot compare
   spends no measurement: a file that cannot be read, JSON that does not parse, `pages` that is not
-  an array, and an entry without `pass` — any baseline written by `@arcasiles/web-floor` — each stop
-  the run with exit 2, naming the file and the entry. A refused baseline is never half-compared,
-  and the `--json` a measured run asked for is still written. Re-record a web-floor baseline once
-  with this version's `--json`.
+  an array, and an entry that does not record a page, a width, a pass, its anchors and any
+  truncation numbers — which is every entry a `@arcasiles/web-floor` baseline wrote — each stop the
+  run with exit 2, naming the file and the entry. A refused baseline is never half-compared, and
+  the `--json` a measured run asked for is still written. Re-record a web-floor baseline once with
+  this version's `--json`.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 

@@ -1179,6 +1179,38 @@ describe("the command line", () => {
     }
   }, 120_000);
 
+  test("--baseline refuses an entry that is not a complete page report", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const page = (overrides: Record<string, unknown> = {}): string =>
+        JSON.stringify({ pages: [{ page: "few-runs.html", width: 390, pass: "measure", measurements: { anchors: [] }, ...overrides }] });
+      const cases: [string, string, string][] = [
+        ["a null root", "null", "the baseline is not a JSON object"],
+        ["a root that is a string", '"a baseline"', "the baseline is not a JSON object"],
+        ["anchors as an object", page({ measurements: { anchors: {} } }), "records no anchor list"],
+        ["anchors as a string", page({ measurements: { anchors: "x" } }), "records no anchor list"],
+        ["an anchor that is null", page({ measurements: { anchors: [null] } }), "records an anchor that is not a key"],
+        ["a truncation with no numbers", page({ measurements: { anchors: [], truncation: {} } }), "records a truncation without a count and a ceiling"],
+        ["a width that is not a number", page({ width: "390" }), "records no width"],
+        ["no measurements", page({ measurements: 42 }), "records no measurements"],
+      ];
+      for (const [name, content, said] of cases) {
+        writeFileSync(join(one, "bad.json"), content);
+        const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", join(one, "bad.json"));
+        expect({
+          name,
+          status: run.status,
+          namesFile: run.stderr.includes("bad.json"),
+          explains: run.stderr.includes(said),
+          measured: run.stdout === "",
+        }).toEqual({ name, status: 2, namesFile: true, explains: true, measured: true });
+      }
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test("an unknown flag, a waived standard, or no page at all exits 2 without measuring", () => {
     expect(cli("--nope").status).toBe(2);
     expect(cli("--target", "8").status).toBe(2);

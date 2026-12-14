@@ -87,7 +87,8 @@ a prefix and not the page. Each page report there also names the pass that produ
 or `reflow`, because a default run writes two reports at 320px, and `--baseline` requires that
 field: a file whose entries do not name a pass — any baseline written by `@arcasiles/web-floor` —
 is refused before anything is measured rather than half-compared, and has to be re-recorded with
-`--json` from this version. A file that cannot be read or parsed stops the same way.
+`--json` from this version. A file that cannot be read or parsed, or an entry missing a field the
+comparison reads, stops the same way.
 `--json` on its own reports the truncation and changes no exit code. `--baseline` pairs a report
 with the entry of the same page, width and pass, compares the anchors, and fails the run for
 exactly the reports it compares when either side's anchors were cut short — the 320px reflow report
