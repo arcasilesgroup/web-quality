@@ -140,9 +140,10 @@ async function hideGlyphPaint(page: Page): Promise<void> {
 }
 
 /**
- * Pinned chrome paints over the band it floats above. It is hidden, never unpinned:
- * `position: fixed` is out of flow, so making it static puts it back in and pushes the
- * whole document down — after every coordinate has already been collected.
+ * Pinned chrome paints over the band it floats above. `position: fixed` is hidden instead of
+ * returned to static: it is out of flow, so static would put it back in and push the whole
+ * document down after every coordinate has already been collected. `position: sticky` is
+ * already in flow, so it is returned to static and nothing moves.
  */
 async function hidePinned(page: Page): Promise<void> {
   await page.evaluate(() => {

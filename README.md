@@ -146,9 +146,10 @@ the image ships is never used.
   colours exactly when they are close — the case a contrast floor exists to catch.
 - **Bands, never one tall capture.** A tall page times a 2× scale runs past the compositor's texture
   limit and comes back stitched, and every coordinate then points at a pixel it does not describe.
-- **Pinned chrome is hidden, never unpinned.** `position: fixed` is out of flow: making it static
-  puts it back in and pushes the whole document down after the coordinates were collected, which
-  reports a misaligned page nobody has.
+- **Pinned chrome never moves the document.** `position: fixed` chrome is hidden, not returned to
+  static: it is out of flow, so static would push the whole document down after the coordinates
+  were collected, which reports a misaligned page nobody has. `position: sticky` chrome is already
+  in flow, so it is returned to static and simply stops painting over the band.
 - **CLS is measured for the load only**, before the page is walked, and LCP is never a gate: a shared
   runner's CPU jitter makes a millisecond budget red on Tuesday and green on Thursday.
 
