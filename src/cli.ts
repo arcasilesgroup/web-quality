@@ -64,25 +64,45 @@ interface Remembered {
 }
 
 /**
+ * The entries a `--baseline` file holds, read and validated before anything is measured: a run that
+ * cannot compare has nothing to learn from a browser, and a refused baseline must not turn a
+ * measured run's own exit code into a usage error.
+ */
+function readBaseline(file: string): Remembered[] {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    throw new Error(`${file}: the baseline cannot be read (${error instanceof Error ? error.message : String(error)})`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (error) {
+    throw new Error(`${file}: the baseline is not JSON (${error instanceof Error ? error.message : String(error)})`);
+  }
+  const pages = (parsed as { pages?: unknown }).pages;
+  if (!Array.isArray(pages)) throw new Error(`${file}: the baseline carries no pages, so there is nothing to compare`);
+  for (const entry of pages as (Remembered | null)[]) {
+    if (entry?.pass === "measure" || entry?.pass === "reflow") continue;
+    const named = typeof entry?.page === "string" ? `the entry for ${entry.page} @${entry.width}px` : "an entry";
+    throw new Error(
+      `${file}: ${named} records no pass, so nothing can be paired with it; re-record the baseline with this version's --json`,
+    );
+  }
+  return pages as Remembered[];
+}
+
+/**
  * How many text runs moved since the baseline, by the anchors the JSON carries, and whether the
  * comparison covers the whole page: a report cut short by the text-run ceiling is part of a page,
  * on either side, and comparing it says nothing about the runs the ceiling left out.
  */
 function compareAnchors(
-  baseline: unknown,
+  remembered: readonly Remembered[],
   current: readonly PageReport[],
   baselineName: string,
 ): { findings: Finding[]; byReport: Map<PageReport, Finding[]>; lines: string[] } {
-  const remembered = (baseline as { pages?: Remembered[] }).pages;
-  if (!Array.isArray(remembered)) {
-    return { findings: [], byReport: new Map(), lines: ["baseline: the file carries no pages; nothing to compare"] };
-  }
-  const unrecorded = remembered.find((entry) => entry.pass !== "measure" && entry.pass !== "reflow");
-  if (unrecorded !== undefined) {
-    throw new Error(
-      `${baselineName}: the entry for ${unrecorded.page} @${unrecorded.width}px records no pass, so nothing can be paired with it; re-record the baseline with this version's --json`,
-    );
-  }
   const findings: Finding[] = [];
   const byReport = new Map<PageReport, Finding[]>();
   const lines: string[] = [];
@@ -148,6 +168,7 @@ async function main(): Promise<number> {
     if (config.storageState !== undefined) storageState = config.storageState;
   }
   validateArgs(cli);
+  const baseline = cli.baseline === null ? null : { file: cli.baseline, pages: readBaseline(cli.baseline) };
   const targets = cli.dir === null ? routesOf(cli) : pagesIn(cli.dir);
   const result = await runFloor({
     targets,
@@ -159,10 +180,7 @@ async function main(): Promise<number> {
     onPage: (report) => printPage(report, cli.quiet),
   });
 
-  const comparison =
-    cli.baseline === null
-      ? null
-      : compareAnchors(JSON.parse(readFileSync(cli.baseline, "utf8")) as unknown, result.pages, cli.baseline);
+  const comparison = baseline === null ? null : compareAnchors(baseline.pages, result.pages, baseline.file);
   const compared = comparison?.findings ?? [];
 
   if (cli.json !== null) {

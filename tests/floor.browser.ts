@@ -1153,7 +1153,27 @@ describe("the command line", () => {
       expect(run.status).toBe(2);
       expect(run.stderr).toContain(`${before}: the entry for few-runs.html @390px records no pass`);
       expect(run.stderr).toContain("re-record the baseline with this version's --json");
-      expect(run.stdout).not.toContain("baseline ·");
+      expect(run.stdout).toBe("");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("--baseline refuses a file it cannot read or parse, before measuring", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const absent = join(one, "absent.json");
+      const missing = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", absent);
+      expect(missing.status).toBe(2);
+      expect(missing.stderr).toContain(`${absent}: the baseline cannot be read`);
+      expect(missing.stdout).toBe("");
+      const broken = join(one, "broken.json");
+      writeFileSync(broken, "{ not json");
+      const malformed = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", broken);
+      expect(malformed.status).toBe(2);
+      expect(malformed.stderr).toContain(`${broken}: the baseline is not JSON`);
+      expect(malformed.stdout).toBe("");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }
