@@ -181,21 +181,7 @@ the image ships is never used.
 
 ## Development
 
-```bash
-bun install
-bun run typecheck    # tsc --noEmit
-bun run lint         # oxlint, warnings fail
-bun test             # the suite that needs no browser, plus the package contract tests
-bun run test:browser # the same measurements, in a real browser, and the built command on Node
-bun run build        # dist/, the two bundles and their declarations
-```
-
-`bun test` deliberately runs without a browser: it decides the command line, the wording of every
-finding, the PNG decoder, which browser a run gets, and what the tarball carries. `bun run
-test:browser` is the half that needs a browser, and it is one page per defect — each defect page is the sound page with exactly one edit, so
-a passing run proves the defect fires and that nothing else fired with it.
-
-Releases are cut by pushing a version tag; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Setup, the two test suites and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

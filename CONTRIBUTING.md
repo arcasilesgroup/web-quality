@@ -56,8 +56,9 @@ deliberate:
   the standard behind every finding, the PNG decoder, the configuration reader, and two contract
   tests: what the packed tarball carries, and what the release workflow is allowed to do.
 - **`bun run test:browser`** drives a real browser against fixture pages, and the built command on
-  Node. It is slower, and it is
-  the half that proves the measurements are measurements.
+  Node. It is slower, and it is the half that proves the measurements are measurements. It is one
+  page per defect: each defect page is the sound page with exactly one edit, so a passing run proves
+  the defect fires and that nothing else fired with it.
 
 ## Releasing
 
