@@ -955,9 +955,9 @@ describe("the command line", () => {
       expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain("coverage · many-runs.html @390px · the baseline comparison measured part of this page");
+      expect(run.stdout).toContain("coverage · many-runs.html @390px · the baseline comparison of the measure report measured part of this page");
       expect(run.stdout).toContain("this run measured 4000 runs of text and left 100 unmeasured");
-      expect(run.stdout).toContain("baseline · many-runs.html @390px · 0 of 4000 text runs moved");
+      expect(run.stdout).toContain("baseline · many-runs.html @390px measure · 0 of 4000 text runs moved");
       expect(run.stderr).toContain("1 problem(s) across 1 page measurement(s)");
     } finally {
       rmSync(one, { recursive: true, force: true });
@@ -972,14 +972,14 @@ describe("the command line", () => {
       expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
       expect(run.status).toBe(0);
-      expect(run.stdout).toContain("baseline · few-runs.html @390px · 0 of 20 text runs moved");
+      expect(run.stdout).toContain("baseline · few-runs.html @390px measure · 0 of 20 text runs moved");
       expect(run.stdout).not.toContain("coverage");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }
   }, 120_000);
 
-  test("--baseline says nothing about a capped page the baseline does not hold", () => {
+  test("--baseline says which reports it has no entry for", () => {
     const written = mkdtempSync(join(tmpdir(), "web-floor-runs-before-"));
     const measured = mkdtempSync(join(tmpdir(), "web-floor-runs-after-"));
     try {
@@ -989,7 +989,7 @@ describe("the command line", () => {
       const run = cliIn(measured, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", join(written, "before.json"));
       expect(run.status).toBe(0);
       expect(run.stdout).not.toContain("coverage");
-      expect(run.stdout).not.toContain("baseline ·");
+      expect(run.stdout).toContain("baseline · many-runs.html @390px measure · no entry in");
     } finally {
       rmSync(written, { recursive: true, force: true });
       rmSync(measured, { recursive: true, force: true });
@@ -1004,7 +1004,7 @@ describe("the command line", () => {
       expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--baseline", before);
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain("coverage · narrow.html @320px · the baseline comparison measured part of this page");
+      expect(run.stdout).toContain("coverage · narrow.html @320px · the baseline comparison of the reflow report measured part of this page");
       expect(run.stdout).toContain("this run measured 4000 runs of text and left 100 unmeasured");
       expect(run.stdout).not.toContain("coverage · narrow.html @1440px");
       expect(run.stderr).toContain("1 problem(s) across 2 page measurement(s)");
@@ -1054,7 +1054,7 @@ describe("the command line", () => {
     }
   }, 300_000);
 
-  test("--baseline pairs the two 320px reports apart, one finding each", () => {
+  test("--baseline pairs the two 320px reports with their own pass, one finding each", () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
     try {
       writeFileSync(join(one, "page.html"), narrowRunPage(4100, 350));
@@ -1075,6 +1075,66 @@ describe("the command line", () => {
       expect(report.findings).toHaveLength(2);
       expect(report.findings.length).toBe(report.pages.reduce((sum, page) => sum + page.findings.length, 0));
       expect(report.pages.filter((page) => page.width !== 320).flatMap((page) => page.findings)).toEqual([]);
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline pairs by pass when the two runs measured different widths", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "page.html"), narrowRunPage(4100, 350));
+      const before = join(one, "before.json");
+      const after = join(one, "after.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--json", before).status).toBe(0);
+      const run = cliIn(
+        one,
+        "--dir",
+        ".",
+        "--checks",
+        "links",
+        "reflow",
+        "--widths",
+        "320",
+        "390",
+        "820",
+        "1440",
+        "--json",
+        after,
+        "--baseline",
+        before,
+      );
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain("baseline · page.html @320px reflow · 0 of 4000 text runs moved");
+      expect(run.stdout).toContain("baseline · page.html @320px measure · no entry in");
+      expect(run.stdout).not.toContain("baseline · page.html @320px measure · 0 of");
+      interface Written {
+        readonly page: string;
+        readonly width: number;
+        readonly pass: string;
+        readonly findings: { readonly check: string }[];
+      }
+      const written = (JSON.parse(readFileSync(after, "utf8")) as { pages: Written[] }).pages;
+      const coverage = (pass: string): number =>
+        written
+          .filter((page) => page.page === "page.html" && page.width === 320 && page.pass === pass)
+          .flatMap((page) => page.findings.filter((finding) => finding.check === "coverage")).length;
+      expect({ measure: coverage("measure"), reflow: coverage("reflow") }).toEqual({ measure: 0, reflow: 1 });
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline says when a reflow report has no entry", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "page.html"), narrowRunPage(4100, 350));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "320", "390", "820", "1440", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--baseline", before);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("baseline · page.html @320px reflow · no entry in");
+      expect(run.stdout).toContain("baseline · page.html @1440px measure · 0 of 0 text runs moved");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }

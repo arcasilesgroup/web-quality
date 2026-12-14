@@ -83,9 +83,12 @@ measured the whole page and report nothing about the ceiling.
 
 The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
 unmeasured and the ceiling that produced it — so a reader of the JSON can see that the anchors are
-a prefix and not the page. `--json` on its own reports that and changes no exit code. `--baseline`
-compares anchors, so it fails the run for exactly the reports it compares when either side's
-anchors were cut short — the 320px reflow report included.
+a prefix and not the page. Each page report there also names the pass that produced it, `measure`
+or `reflow`, because a default run writes two reports at 320px. `--json` on its own reports the
+truncation and changes no exit code. `--baseline` pairs a report with the entry of the same page,
+width and pass, compares the anchors, and fails the run for exactly the reports it compares when
+either side's anchors were cut short — the 320px reflow report included. A report with no entry in
+the baseline is printed as such rather than left out of the comparison in silence.
 
 ## Options
 
@@ -97,7 +100,7 @@ anchors were cut short — the 320px reflow report included.
 | `--widths <px…>` | viewport widths (default: `320 390 820 1440`) |
 | `--checks <name…>` | passes to run (default: all of them) |
 | `--aaa` | hold text to AAA (7:1, or 4.5:1 when large) instead of AA |
-| `--json <path>` | write every finding and the position of every run of text |
+| `--json <path>` | write every finding, and each page report with the pass that produced it, its width and every run of text |
 | `--baseline <path>` | how many text runs moved since that JSON was written; fails the run only when either side's anchors were cut short by the text-run ceiling |
 | `--tokens <path>` | a DTCG tokens file; every colour the page paints that it does not define is a finding |
 | `--quiet` | print only the findings and the summary |

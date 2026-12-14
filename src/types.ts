@@ -67,9 +67,14 @@ export interface Measurements {
   readonly truncation?: Truncation;
 }
 
+/** Which pass wrote a page report: the measurement at one width, or the WCAG 1.4.10 reflow pass. */
+export type PassName = "measure" | "reflow";
+
 export interface PageReport {
   readonly page: string;
   readonly width: number;
+  /** The pass that produced this report, so a baseline entry is paired with its own kind. */
+  readonly pass: PassName;
   readonly findings: readonly Finding[];
   readonly measurements: Measurements;
 }

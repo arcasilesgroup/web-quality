@@ -235,7 +235,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
     }
     if (settings.checks.has("contrast")) findings.push(...(await contrastPass(page, data, where, settings.contrastLevel)));
 
-    return { ...where, findings, measurements: measurementsOf(vitals, data) };
+    return { ...where, pass: "measure", findings, measurements: measurementsOf(vitals, data) };
   } finally {
     await page.context().close();
   }
@@ -263,6 +263,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
     );
     return {
       ...where,
+      pass: "reflow",
       findings: reflowFindings({ scrollsSideways, scrollsWithTextSpacing, clipped: data.clipped }, where),
       measurements: measurementsOf(vitals, data),
     };

@@ -44,8 +44,11 @@ consumer has to do to run it.
   unmeasured. `--baseline` fails the run for exactly the reports it compares when either side's
   anchors — this run's or the baseline's — were cut short, and the anchors written by `--json`
   carry that count and the ceiling under `measurements.truncation`, so the JSON alone reports the
-  truncation without failing the run. A run that selected only passes reading something else, and
-  a page under the ceiling, are unchanged.
+  truncation without failing the run. Each page report written by `--json` names the pass that
+  produced it, `measure` or `reflow`, so `--baseline` pairs a report with the entry of the same
+  page, width and pass, and prints the reports it has no entry for instead of leaving them out of
+  the comparison silently. A run that selected only passes reading something else, and a page under
+  the ceiling, are unchanged.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 

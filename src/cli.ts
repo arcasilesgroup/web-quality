@@ -12,7 +12,7 @@ import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "./args.ts"
 import { readFloorConfig } from "./config.ts";
 import { runFloor } from "./floor.ts";
 import { readTokenColours } from "./tokens.ts";
-import { type FloorTarget, type Finding, type PageReport, type TextAnchor, type Truncation } from "./types.ts";
+import { type FloorTarget, type Finding, type PageReport, type PassName, type TextAnchor, type Truncation } from "./types.ts";
 
 /** Every `.html` below a folder, as file URLs, labelled by the path a reader recognises. */
 function pagesIn(directory: string): FloorTarget[] {
@@ -59,17 +59,8 @@ function printPage(report: PageReport, quiet: boolean): void {
 interface Remembered {
   readonly page: string;
   readonly width: number;
+  readonly pass?: PassName;
   readonly measurements?: { readonly anchors?: readonly TextAnchor[]; readonly truncation?: Truncation };
-}
-
-/**
- * The baseline entry a report is compared with: a default run writes two 320px reports, the one
- * measured and the one the reflow pass measured, so the pair alone is no identity. The n-th
- * report sharing a page and width is compared with the n-th the baseline holds for it.
- */
-function baselineFor(remembered: readonly Remembered[], current: readonly PageReport[], report: PageReport): Remembered | undefined {
-  const position = current.filter((entry) => entry.page === report.page && entry.width === report.width).indexOf(report);
-  return remembered.filter((entry) => entry.page === report.page && entry.width === report.width)[position];
 }
 
 /**
@@ -90,8 +81,13 @@ function compareAnchors(
   const byReport = new Map<PageReport, Finding[]>();
   const lines: string[] = [];
   for (const report of current) {
-    const before = baselineFor(remembered, current, report);
-    if (!before?.measurements?.anchors) continue;
+    const before = remembered.find(
+      (entry) => entry.page === report.page && entry.width === report.width && entry.pass === report.pass,
+    );
+    if (!before?.measurements?.anchors) {
+      lines.push(`baseline · ${report.page} @${report.width}px ${report.pass} · no entry in ${baselineName}, so nothing was compared`);
+      continue;
+    }
     const now = report.measurements.truncation;
     const earlier = before.measurements.truncation;
     if (now !== undefined || earlier !== undefined) {
@@ -103,7 +99,7 @@ function compareAnchors(
         check: "coverage",
         page: report.page,
         width: report.width,
-        message: `the baseline comparison measured part of this page: ${sides.join("; ")}`,
+        message: `the baseline comparison of the ${report.pass} report measured part of this page: ${sides.join("; ")}`,
       };
       findings.push(finding);
       byReport.set(report, [finding]);
@@ -124,7 +120,9 @@ function compareAnchors(
     }
     for (const key of anchors.keys()) if (!seen.has(key)) gone += 1;
     const total = report.measurements.anchors.length;
-    lines.push(`baseline · ${report.page} @${report.width}px · ${moved} of ${total} text runs moved (${gone} gone, ${created} new)`);
+    lines.push(
+      `baseline · ${report.page} @${report.width}px ${report.pass} · ${moved} of ${total} text runs moved (${gone} gone, ${created} new)`,
+    );
   }
   return { findings, byReport, lines };
 }
