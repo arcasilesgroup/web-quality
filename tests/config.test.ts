@@ -79,6 +79,36 @@ describe("web-floor.config.json", () => {
     await expect(readFloorConfig(root)).rejects.toThrow("web-floor.config.json: a config is an object of base, routes, widths and storageState, got null");
   });
 
+  test("refuses a key it does not declare, naming the file, the key and the key that was meant", async () => {
+    const typo = project({ "web-floor.config.json": JSON.stringify({ base: "http://127.0.0.1:4399/", route: ["/about"] }) });
+    await expect(readFloorConfig(typo)).rejects.toThrow(
+      'web-floor.config.json: "route" is not a key a config declares (base, routes, widths, storageState); did you mean routes?',
+    );
+    const shouted = project({ "web-floor.config.json": JSON.stringify({ Routs: ["/about"] }) });
+    await expect(readFloorConfig(shouted)).rejects.toThrow("did you mean routes?");
+    const underscored = project({ "web-floor.config.json": JSON.stringify({ storage_state: ".auth/state.json" }) });
+    await expect(readFloorConfig(underscored)).rejects.toThrow("did you mean storageState?");
+  });
+
+  test("refuses a key with no declared neighbour, and invents no suggestion", async () => {
+    const root = project({ "web-floor.config.json": JSON.stringify({ porcelain: true }) });
+    const message = await readFloorConfig(root).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(message).toBe('web-floor.config.json: "porcelain" is not a key a config declares (base, routes, widths, storageState)');
+  });
+
+  test("refuses a base that is not an absolute http(s) URL, naming the file and the key, not the flag", async () => {
+    const root = project({ "web-floor.config.json": JSON.stringify({ base: "127.0.0.1:4399" }) });
+    const message = await readFloorConfig(root).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(message).toBe('web-floor.config.json: base takes an absolute http(s) URL, got "127.0.0.1:4399"');
+    expect(message).not.toContain("--base");
+  });
+
   test("reads a JSON file first when a project happens to carry two", async () => {
     const root = project({
       "web-floor.config.json": JSON.stringify({ base: "https://json.test/" }),

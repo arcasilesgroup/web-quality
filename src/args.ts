@@ -143,7 +143,8 @@ export function validateArgs(cli: Cli): void {
   }
 }
 
-function isHttpUrl(value: string): boolean {
+/** An absolute URL a browser can open over http or https, and nothing else. */
+export function isHttpUrl(value: string): boolean {
   try {
     return /^https?:$/.test(new URL(value).protocol);
   } catch {

@@ -110,9 +110,11 @@ reported clean.
 
 Its base URL and route list apply when the command line names no target, its widths unless
 `--widths` is given, and its optional `storageState` file always. A flag overrides only the field it
-names: `--base` still picks up the config's routes and session. The storage state is the project's
-own Playwright session — the cookies a signed-in browser carries, never credentials this engine
-writes — so keep it out of git and never commit it.
+names: `--base` still picks up the config's routes and session. A key it does not declare is refused
+by file and by key, with the key that was probably meant, and so is a `base` that is not an absolute
+http(s) URL — the file is named, not a flag the file's author never typed. The storage state is the
+project's own Playwright session — the cookies a signed-in browser carries, never credentials this
+engine writes — so keep it out of git and never commit it.
 
 Links are probed in their own anonymous context, so a link such as `/logout` can never act with
 your session.

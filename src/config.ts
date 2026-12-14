@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isHttpUrl } from "./args.ts";
 
 export interface FloorConfig {
   readonly base?: string;
@@ -16,6 +17,37 @@ export interface FloorConfig {
 }
 
 const CONFIG_NAMES = ["web-floor.config.json", "web-floor.config.js", "web-floor.config.mjs", "web-floor.config.ts"];
+
+const DECLARED_KEYS = ["base", "routes", "widths", "storageState"] as const;
+
+const lettersOf = (key: string): string => key.toLowerCase().replace(/[^a-z]/g, "");
+
+/** How many single-letter edits turn one key into the other. */
+function editsApart(first: string, second: string): number {
+  let previous = Array.from({ length: second.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= first.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= second.length; column += 1) {
+      const substitute = (previous[column - 1] ?? 0) + (first[row - 1] === second[column - 1] ? 0 : 1);
+      current[column] = Math.min(substitute, (previous[column] ?? 0) + 1, (current[column - 1] ?? 0) + 1);
+    }
+    previous = current;
+  }
+  return previous[second.length] ?? 0;
+}
+
+/** The declared key a mistyped one was meant to be, or null when no key is that close. */
+function meantKey(unknown: string): string | null {
+  const wanted = lettersOf(unknown);
+  let closest: { key: string; apart: number } | null = null;
+  for (const key of DECLARED_KEYS) {
+    const candidate = lettersOf(key);
+    const apart = editsApart(wanted, candidate);
+    if (apart > Math.max(1, Math.floor(Math.max(wanted.length, candidate.length) / 3))) continue;
+    if (closest === null || apart < closest.apart) closest = { key, apart };
+  }
+  return closest?.key ?? null;
+}
 
 function readWidths(value: unknown, file: string): number[] | null {
   if (!Array.isArray(value)) {
@@ -42,6 +74,9 @@ function readBase(value: unknown, file: string): string | null {
   if (typeof value !== "string" || value === "") {
     throw new Error(`${file}: base takes the URL every route is resolved against, got ${JSON.stringify(value)}`);
   }
+  if (!isHttpUrl(value)) {
+    throw new Error(`${file}: base takes an absolute http(s) URL, got ${JSON.stringify(value)}`);
+  }
   return value;
 }
 
@@ -63,6 +98,12 @@ function readValue(value: unknown, file: string): FloorConfig {
     throw new Error(`${file}: a config is an object of base, routes, widths and storageState, got ${JSON.stringify(value)}`);
   }
   const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if ((DECLARED_KEYS as readonly string[]).includes(key)) continue;
+    const meant = meantKey(key);
+    const hint = meant === null ? "" : `; did you mean ${meant}?`;
+    throw new Error(`${file}: ${JSON.stringify(key)} is not a key a config declares (${DECLARED_KEYS.join(", ")})${hint}`);
+  }
   const base = readBase(record["base"], file);
   const routes = readRoutes(record["routes"], file);
   const widths = record["widths"] === undefined ? null : readWidths(record["widths"], file);

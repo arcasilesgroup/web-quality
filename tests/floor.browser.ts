@@ -549,36 +549,47 @@ function runPage(count: number): string {
 
 describe("the collector's ceiling on stored text runs", () => {
   test("says how many runs it did not store, and none when the page fits", async () => {
-    writeFileSync(join(root, "runs.html"), runPage(20));
-    const browser = await openBrowser();
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
     try {
-      const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
-      const page = await context.newPage();
-      await page.goto(pathToFileURL(join(root, "runs.html")).href);
-      const capped = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 5 });
-      const roomy = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 20 });
-      await context.close();
-      expect({ stored: capped.runs.length, unmeasured: capped.unmeasuredRuns }).toEqual({ stored: 5, unmeasured: 15 });
-      expect({ stored: roomy.runs.length, unmeasured: roomy.unmeasuredRuns }).toEqual({ stored: 20, unmeasured: 0 });
+      writeFileSync(join(one, "runs.html"), runPage(20));
+      const browser = await openBrowser();
+      try {
+        const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
+        const page = await context.newPage();
+        await page.goto(pathToFileURL(join(one, "runs.html")).href);
+        const capped = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 5 });
+        const roomy = await page.evaluate(collectLayout, { colours: false, maxTextRuns: 20 });
+        await context.close();
+        expect({ stored: capped.runs.length, unmeasured: capped.unmeasuredRuns }).toEqual({ stored: 5, unmeasured: 15 });
+        expect({ stored: roomy.runs.length, unmeasured: roomy.unmeasuredRuns }).toEqual({ stored: 20, unmeasured: 0 });
+      } finally {
+        await browser.close();
+      }
     } finally {
-      await browser.close();
+      rmSync(one, { recursive: true, force: true });
     }
   }, 180_000);
 
   test("a page that reaches the real ceiling is reported, and one that fits is not", async () => {
-    writeFileSync(join(root, "many-runs.html"), runPage(4100));
-    writeFileSync(join(root, "few-runs.html"), runPage(20));
-    const result = await runFloor({
-      targets: [target("many-runs.html"), target("few-runs.html")],
-      widths: [390],
-      checks: ["links"],
-    });
-    const of = (name: string): Finding[] => result.findings.filter((finding) => finding.page === name);
-    expect(of("few-runs.html")).toEqual([]);
-    expect(of("many-runs.html")).toHaveLength(1);
-    expect(of("many-runs.html")[0]?.check).toBe("coverage");
-    expect(of("many-runs.html")[0]?.message).toContain("4000");
-    expect(of("many-runs.html")[0]?.message).toContain("100 unmeasured");
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "many-runs.html"), runPage(4100));
+      writeFileSync(join(one, "few-runs.html"), runPage(20));
+      const at = (name: string): { label: string; url: string } => ({ label: name, url: pathToFileURL(join(one, name)).href });
+      const result = await runFloor({
+        targets: [at("many-runs.html"), at("few-runs.html")],
+        widths: [390],
+        checks: ["links"],
+      });
+      const of = (name: string): Finding[] => result.findings.filter((finding) => finding.page === name);
+      expect(of("few-runs.html")).toEqual([]);
+      expect(of("many-runs.html")).toHaveLength(1);
+      expect(of("many-runs.html")[0]?.check).toBe("coverage");
+      expect(of("many-runs.html")[0]?.message).toContain("4000");
+      expect(of("many-runs.html")[0]?.message).toContain("100 unmeasured");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
   }, 300_000);
 });
 
