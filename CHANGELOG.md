@@ -54,8 +54,8 @@ consumer has to do to run it.
   an array, and an entry that does not record a page, a width, a pass, its anchors and any
   truncation numbers — which is every entry a `@arcasiles/web-floor` baseline wrote — each stop the
   run with exit 2, naming the file and the entry. A refused baseline is never half-compared, and
-  the `--json` a measured run asked for is still written. Re-record a web-floor baseline once with
-  this version's `--json`.
+  because the run stops before any page is opened, it writes no `--json` either. Re-record a
+  web-floor baseline once with this version's `--json`.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 
