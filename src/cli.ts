@@ -12,7 +12,7 @@ import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "./args.ts"
 import { readFloorConfig } from "./config.ts";
 import { runFloor } from "./floor.ts";
 import { readTokenColours } from "./tokens.ts";
-import { type FloorTarget, type Finding, type PageReport, type TextAnchor } from "./types.ts";
+import { type FloorTarget, type Finding, type PageReport, type TextAnchor, type Truncation } from "./types.ts";
 
 /** Every `.html` below a folder, as file URLs, labelled by the path a reader recognises. */
 function pagesIn(directory: string): FloorTarget[] {
@@ -56,12 +56,18 @@ function printPage(report: PageReport, quiet: boolean): void {
 }
 
 /**
- * How many text runs moved since the baseline, by the anchors the JSON carries, and whether
- * the anchors it compares cover the whole page: a report cut short by the text-run ceiling is
- * part of a page, and comparing it says nothing about the runs the ceiling left out.
+ * How many text runs moved since the baseline, by the anchors the JSON carries, and whether the
+ * comparison covers the whole page: a report cut short by the text-run ceiling is part of a page,
+ * on either side, and comparing it says nothing about the runs the ceiling left out.
  */
-function compareAnchors(baseline: unknown, current: readonly PageReport[]): { findings: Finding[]; lines: string[] } {
-  const remembered = (baseline as { pages?: { page: string; width: number; measurements?: { anchors?: TextAnchor[] } }[] }).pages;
+function compareAnchors(
+  baseline: unknown,
+  current: readonly PageReport[],
+  baselineName: string,
+): { findings: Finding[]; lines: string[] } {
+  const remembered = (
+    baseline as { pages?: { page: string; width: number; measurements?: { anchors?: TextAnchor[]; truncation?: Truncation } }[] }
+  ).pages;
   if (!Array.isArray(remembered)) {
     return { findings: [], lines: ["baseline: the file carries no pages; nothing to compare"] };
   }
@@ -70,13 +76,18 @@ function compareAnchors(baseline: unknown, current: readonly PageReport[]): { fi
   for (const report of current) {
     const before = remembered.find((entry) => entry.page === report.page && entry.width === report.width);
     if (!before?.measurements?.anchors) continue;
-    const truncation = report.measurements.truncation;
-    if (truncation !== undefined) {
+    const now = report.measurements.truncation;
+    const earlier = before.measurements.truncation;
+    if (now !== undefined || earlier !== undefined) {
+      const sides = [
+        ...(now === undefined ? [] : [`this run measured ${now.textRunCeiling} runs of text and left ${now.unmeasuredRuns} unmeasured`]),
+        ...(earlier === undefined ? [] : [`the baseline ${baselineName} left ${earlier.unmeasuredRuns} of its ${earlier.textRunCeiling} unmeasured`]),
+      ];
       findings.push({
         check: "coverage",
         page: report.page,
         width: report.width,
-        message: `the collector measured ${truncation.textRunCeiling} runs of text and left ${truncation.unmeasuredRuns} unmeasured, so the baseline comparison measured part of this page`,
+        message: `the baseline comparison measured part of this page: ${sides.join("; ")}`,
       });
     }
     const anchors = new Map(before.measurements.anchors.map((anchor) => [anchor.key, anchor]));
@@ -126,15 +137,21 @@ async function main(): Promise<number> {
     onPage: (report) => printPage(report, cli.quiet),
   });
 
+  const comparison =
+    cli.baseline === null
+      ? null
+      : compareAnchors(JSON.parse(readFileSync(cli.baseline, "utf8")) as unknown, result.pages, cli.baseline);
+  const compared = comparison?.findings ?? [];
+
   if (cli.json !== null) {
-    writeFileSync(cli.json, `${JSON.stringify({ pages: result.pages, findings: result.findings }, null, 2)}\n`);
+    const pages = result.pages.map((report) => {
+      const added = compared.filter((finding) => finding.page === report.page && finding.width === report.width);
+      return added.length === 0 ? report : { ...report, findings: [...report.findings, ...added] };
+    });
+    writeFileSync(cli.json, `${JSON.stringify({ pages, findings: [...result.findings, ...compared] }, null, 2)}\n`);
     if (!cli.quiet) process.stdout.write(`\nwritten: ${cli.json}\n`);
   }
-  const compared: Finding[] = [];
-  if (cli.baseline !== null) {
-    const baseline = JSON.parse(readFileSync(cli.baseline, "utf8")) as unknown;
-    const comparison = compareAnchors(baseline, result.pages);
-    compared.push(...comparison.findings);
+  if (comparison !== null) {
     for (const finding of comparison.findings) process.stdout.write(findingLine(finding));
     for (const line of comparison.lines) process.stdout.write(`${line}\n`);
   }

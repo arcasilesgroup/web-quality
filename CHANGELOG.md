@@ -41,11 +41,11 @@ consumer has to do to run it.
   base now stops the run instead of measuring a page nobody listed.
 - A page carrying more than 4000 runs of text gets a failing `coverage` finding from the two
   passes that read them, `contrast` and `overlap`, carrying the cap and the number of runs left
-  unmeasured. `--baseline` fails the run for exactly the reports it compares whose anchors the
-  ceiling cut short, and the anchors written by `--json` carry that count and the ceiling under
-  `measurements.truncation`, so the JSON alone reports the truncation without failing the run. A
-  run that selected only passes reading something else, and a page under the ceiling, are
-  unchanged.
+  unmeasured. `--baseline` fails the run for exactly the reports it compares when either side's
+  anchors — this run's or the baseline's — were cut short, and the anchors written by `--json`
+  carry that count and the ceiling under `measurements.truncation`, so the JSON alone reports the
+  truncation without failing the run. A run that selected only passes reading something else, and
+  a page under the ceiling, are unchanged.
 - The README, CONTRIBUTING, SECURITY and NOTICE documents describe a published package instead
   of a private folder inside another repository.
 

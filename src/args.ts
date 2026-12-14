@@ -41,7 +41,7 @@ Options
   --aaa                hold text to AAA (7:1, or 4.5:1 when large) instead of AA
   --json <path>        write every finding and text anchor as JSON
   --baseline <path>    how many text runs moved since that JSON was written; fails the run only
-                       when the anchors it compares were cut short by the text-run ceiling
+                       when either side's anchors were cut short by the text-run ceiling
   --tokens <path>      a DTCG 2025.10 tokens file; every other colour on the page is a finding
   --quiet              print only the findings and the summary
   --help               this page

@@ -954,9 +954,8 @@ describe("the command line", () => {
       expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain(
-        "coverage · many-runs.html @390px · the collector measured 4000 runs of text and left 100 unmeasured, so the baseline comparison measured part of this page",
-      );
+      expect(run.stdout).toContain("coverage · many-runs.html @390px · the baseline comparison measured part of this page");
+      expect(run.stdout).toContain("this run measured 4000 runs of text and left 100 unmeasured");
       expect(run.stdout).toContain("baseline · many-runs.html @390px · 0 of 4000 text runs moved");
       expect(run.stderr).toContain("1 problem(s) across 1 page measurement(s)");
     } finally {
@@ -1004,11 +1003,51 @@ describe("the command line", () => {
       expect(cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--json", before).status).toBe(0);
       const run = cliIn(one, "--dir", ".", "--checks", "links", "reflow", "--widths", "1440", "--baseline", before);
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain(
-        "coverage · narrow.html @320px · the collector measured 4000 runs of text and left 100 unmeasured, so the baseline comparison measured part of this page",
-      );
-      expect(run.stdout).not.toContain("narrow.html @1440px · the collector");
+      expect(run.stdout).toContain("coverage · narrow.html @320px · the baseline comparison measured part of this page");
+      expect(run.stdout).toContain("this run measured 4000 runs of text and left 100 unmeasured");
+      expect(run.stdout).not.toContain("coverage · narrow.html @1440px");
       expect(run.stderr).toContain("1 problem(s) across 2 page measurement(s)");
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline and --json together write the finding that failed the run", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "many-runs.html"), runPage(4100));
+      const before = join(one, "before.json");
+      const after = join(one, "after.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", after, "--baseline", before);
+      expect(run.status).toBe(1);
+      interface Written {
+        readonly page: string;
+        readonly width: number;
+        readonly findings: { readonly check: string; readonly message: string }[];
+      }
+      const report = JSON.parse(readFileSync(after, "utf8")) as { pages: Written[]; findings: { readonly check: string }[] };
+      expect(report.findings.map((finding) => finding.check)).toContain("coverage");
+      expect(report.pages.find((page) => page.page === "many-runs.html" && page.width === 390)?.findings.map((finding) => finding.check)).toContain(
+        "coverage",
+      );
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("--baseline says which side the ceiling cut short", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-runs-"));
+    try {
+      writeFileSync(join(one, "page.html"), runPage(4100));
+      const before = join(one, "before.json");
+      expect(cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", before).status).toBe(0);
+      writeFileSync(join(one, "page.html"), runPage(3900));
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--baseline", before);
+      expect(run.status).toBe(1);
+      expect(run.stdout).toContain(`the baseline ${before} left 100 of its 4000 unmeasured`);
+      expect(run.stdout).not.toContain("this run measured");
+      expect(run.stderr).toContain("1 problem(s) across 1 page measurement(s)");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }

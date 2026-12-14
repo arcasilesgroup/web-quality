@@ -61,4 +61,5 @@ Only the current major line receives security fixes; an older line is archived a
   from a machine that has it.
 - **Nothing is waived.** There is no ignore file, no suppression comment and no baseline that
   turns a defect into a pass; `--baseline` reports how text moved since a previous run, and fails
-  the run only when the anchors it compares were cut short by the text-run ceiling.
+  the run only when the anchors it compares — this run's or the baseline's — were cut short by the
+  text-run ceiling.
