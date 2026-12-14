@@ -2,9 +2,10 @@
 
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
 finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
-design — the requests it starts are the navigation to the page it measures, the same-origin links
-on it, and the one-time download of its pinned browser on a machine that does not hold it yet. The
-page itself loads whatever it references, CDN scripts and fonts included, as it does in any
+design — the requests it starts are one navigation per page and width it measures plus one for the
+reflow pass, a HEAD per same-origin page link at each width (a GET when the server answers 405),
+and the one-time download of its pinned browser on a machine that does not hold it yet. The page
+itself loads whatever it references, third-party scripts and fonts included, as it does in any
 browser.
 
 ```bash
