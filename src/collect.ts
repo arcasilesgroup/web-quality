@@ -270,6 +270,14 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return box.width > 1 && box.height > 1;
   };
 
+  /** An element the layout box still carries, whatever a paint-hiding wrapper does. */
+  const isRendered = (element: Element): boolean => {
+    const style = styleOf(element);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    const box = element.getBoundingClientRect();
+    return box.width > 1 && box.height > 1;
+  };
+
   /**
    * `<tag>.<class>`, plus `:nth-of-type` wherever the page has more than one sibling of
    * that tag: two identical cards are two different cards, and a finding that names the
@@ -667,7 +675,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   // and the caller checks a page link against the pages it was asked to measure.
   const links: LinkRow[] = [];
   for (const element of document.querySelectorAll("a[href], area[href]")) {
-    if (element.getAttribute("aria-hidden") === "true" || !isShown(element)) continue;
+    if (element.getAttribute("aria-hidden") === "true" || !isRendered(element)) continue;
     links.push({
       selector: labelOf(element),
       href: element.getAttribute("href") ?? "",

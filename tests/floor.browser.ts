@@ -398,6 +398,33 @@ describe("same-origin links", () => {
   }, 60_000);
 });
 
+describe("links a hidden wrapper still renders", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <main id="top"><p>Read <a href="#top">the method</a>.</p></main>
+  <span class="sr-only"><a href="#sr-missing">Skip</a></span>
+  <div style="opacity: 0"><a href="#faded-missing">Faded</a></div>
+</body>
+</html>`;
+
+  test("a broken fragment inside an sr-only or opacity:0 wrapper is still reported", async () => {
+    writeFileSync(join(root, "hidden-links.html"), PAGE);
+    const result = await runFloor({ targets: [target("hidden-links.html")], widths: [390], checks: ["links"] });
+    const messages = result.findings.map((finding) => finding.message).join("\n");
+    expect(messages).toContain('links to "#sr-missing"');
+    expect(messages).toContain('links to "#faded-missing"');
+    expect(messages).not.toContain('"#top"');
+  }, 60_000);
+});
+
 describe("the optional DTCG token check", () => {
   test("runs only when a tokens file is configured, and names the colour it does not define", async () => {
     writeFileSync(join(root, "tokens.html"), TOKENS_PAGE);
