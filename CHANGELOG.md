@@ -1,7 +1,8 @@
 # 1.0.1
 
-Accuracy for the three passes a clean site kept failing on. The checks are not weaker: real
-overlaps, real token drift and real contrast failures still fire.
+Accuracy for the three false-positive classes that turned a clean site red, kept deliberately
+narrow. The checks that remain are not weakened: real token drift, real overlaps and real contrast
+failures still fire.
 
 ## Fixed
 
@@ -11,21 +12,33 @@ overlaps, real token drift and real contrast failures still fire.
   neighbouring hexes that were never declared. Computed sRGB colours are now parsed with their
   alpha preserved (`color(srgb ...)` included), other CSS Color 4 spaces are converted opaque,
   and a translucent derivation of a declared token is accepted while any other painted colour is
-  still reported. Border colours are collected only when the border is painted, and a control
-  border the browser itself draws (an unstyled input's default `#767676`) is not the page's
-  palette. Hidden, aria-hidden and fully clipped elements no longer contribute colours.
-- **Non-painted text is not text.** Descendants of `aria-hidden="true"`, screen-reader-only and
-  clipped text (`clip`, `clip-path`, `overflow`, 1px boxes), `opacity: 0` subtrees, and text hidden
-  behind an opaque element painted above it are no longer collected as painted runs. This removes
-  the overlap and contrast findings on masked duplicate tab layers and on fixed opaque chrome
-  covering body text, while two genuinely colliding runs are still reported. Contrast skips a run
-  only when opaque in-flow paint covers it; text under pinned chrome is still measured after the
-  pinned element is hidden.
+  still reported. Border colours are collected only when the border is painted.
+- **Unambiguously non-painted text is not collected.** Descendants of `aria-hidden="true"`,
+  `display: none`, `visibility: hidden`, effective `opacity: 0`, and the standard visually-hidden
+  sr-only pattern (a 1px box that clips its own content) no longer contribute text runs or
+  painted colours. This removes the duplicate-label overlap and contrast findings caused by an
+  `aria-hidden` layer over accessible controls.
 - **Contrast measurements are deterministic cold and warm.** The pass waits for fonts, images
   (including lazy images made eager after the walk), finite animations and a stable layout before
   colour collection and before contrast sampling, and waits for a presented frame after every
   scroll and style change instead of sleeping a fixed 60ms. A cold browser no longer reports the
   extra findings that disappeared on a second run.
+
+## Known limitations
+
+These are tracked as follow-ups rather than modeled in 1.0.1:
+
+- Generalized clipping and occlusion beyond the rules above are not modeled. Text clipped by
+  `overflow`/`clip-path`/legacy `clip`, positioned descendants that escape an overflow container,
+  and text hidden behind an opaque overlay or fixed chrome (such as a fixed cookie banner over
+  body text) are still collected and can still be reported as overlaps or measured against the
+  visible pixels.
+- Off-viewport text inside a page-level inner scroller (`body`/`main` scrolling instead of the
+  window) is collected for run/token checks but the contrast band pass only scrolls the window.
+- Browser-drawn form-control colours (default input borders such as `#767676`, disabled/GrayText
+  states, dark `color-scheme` palettes, and UA-drawn elements such as `hr`/`fieldset`) are
+  collected like any other painted colour unless the element is hidden by the rules above. An
+  authored colour equal to a UA default is indistinguishable from it.
 
 # 1.0.0
 

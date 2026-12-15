@@ -84,9 +84,6 @@ export function contrastFindings(bitmap: Bitmap, runs: readonly RunRow[], option
   for (const run of runs) {
     if (isColourGlyph(run.text)) continue;
     if (run.ink[3] === 0) continue;
-    // An opaque in-flow element paints above this run: its glyphs are not the ones a
-    // reader sees there (a masked duplicate tab label over the accessible button).
-    if (run.covered) continue;
     const ground = groundUnder(bitmap, run, options.topInDocument, options.scale);
     if (!ground) continue;
     const ink = composite(run.ink, ground);

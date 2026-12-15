@@ -431,20 +431,18 @@ describe("colours the page paints truthfully", () => {
   .hair { border: 1px solid rgba(39, 39, 39, 0.16); color: rgba(39, 39, 39, 0.16); }
   .wash { background: rgba(245, 245, 245, 0.18); }
   .mix { color: color-mix(in srgb, #f5f5f5 5%, transparent); background: color-mix(in srgb, #f5f5f5 8%, transparent); }
-  input { margin-top: 12px; }
 </style>
 </head>
 <body>
   <p class="hair">Hairline border and ink</p>
   <p class="wash">Wash ground</p>
   <p class="mix">Mixed ink</p>
-  <input name="website" aria-label="Website">
-  <div aria-hidden="true" style="color: #abcdef">Decorative duplicate</div>
+  <div aria-hidden="true"><span style="color: #abcdef">Decorative duplicate</span><input name="website" aria-label="Website"></div>
   <!--DRIFT-->
 </body>
 </html>`;
 
-  test("translucent derivations of tokens and browser-default control borders are not reported", async () => {
+  test("translucent derivations of tokens and aria-hidden descendants are not reported", async () => {
     writeFileSync(join(root, "translucent-tokens.html"), PAGE);
     const result = await runFloor({
       targets: [target("translucent-tokens.html")],
@@ -479,8 +477,8 @@ describe("text that is not painted", () => {
   .shell { position: relative; width: 300px; border: 1px solid #cccccc; background: #e9e9e9; padding: 4px; }
   .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tabs button { width: 100%; min-height: 44px; border: 0; background: transparent; color: #272727; }
-  .overlay { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #272727; z-index: 2; pointer-events: none; clip-path: inset(0 66.666% 0 0 round 100px); }
-  .overlay span { display: grid; place-items: center; color: #f5f5f5; }
+  .overlay { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #e9e9e9; z-index: 2; pointer-events: none; }
+  .overlay span { display: grid; place-items: center; color: #f5f5f5; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -518,7 +516,7 @@ describe("text that is not painted", () => {
 </body>
 </html>`;
 
-  test("a masked aria-hidden duplicate layer and its covered label produce no overlap or contrast finding", async () => {
+  test("a masked aria-hidden duplicate layer produces no overlap or contrast finding", async () => {
     writeFileSync(join(root, "masked-tabs.html"), MASKED_TABS);
     const result = await runFloor({
       targets: [target("masked-tabs.html")],
@@ -537,40 +535,6 @@ describe("text that is not painted", () => {
     });
     expect(result.findings).toEqual([]);
   }, 120_000);
-});
-
-describe("an opaque fixed overlay over body text", () => {
-  function fixedOverlayPage(background: string): string {
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<style>
-  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
-  main { height: 1500px; }
-  .behind { position: absolute; left: 20px; top: 800px; margin: 0; }
-  .dialog { position: fixed; left: 20px; top: 790px; width: 300px; padding: 12px; background: ${background}; color: #1a1a1a; z-index: 60; }
-  .dialog p { margin: 0; }
-</style>
-</head>
-<body>
-  <main><p class="behind">Page text under the dialog</p></main>
-  <div class="dialog" role="dialog" aria-label="Cookie preferences"><p>Dialog copy over the line</p></div>
-</body>
-</html>`;
-  }
-
-  test("is occlusion, not text over text", async () => {
-    writeFileSync(join(root, "opaque-overlay.html"), fixedOverlayPage("#ffffff"));
-    const result = await runFloor({ targets: [target("opaque-overlay.html")], widths: [390], checks: ["overlap"] });
-    expect(result.findings).toEqual([]);
-  }, 60_000);
-
-  test("a transparent fixed layer over text is still a real overlap", async () => {
-    writeFileSync(join(root, "transparent-overlay.html"), fixedOverlayPage("transparent"));
-    const result = await runFloor({ targets: [target("transparent-overlay.html")], widths: [390], checks: ["overlap"] });
-    expect(result.findings.length).toBeGreaterThan(0);
-  }, 60_000);
 });
 
 describe("cold and warm browsers measure the same page the same way", () => {

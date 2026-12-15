@@ -179,6 +179,20 @@ the image ships is never used.
 - **CLS is measured for the load only**, before the page is walked, and LCP is never a gate: a shared
   runner's CPU jitter makes a millisecond budget red on Tuesday and green on Thursday.
 
+## Known limitations
+
+- **Non-painted text is limited to unambiguous cases.** `aria-hidden` subtrees, `display: none`,
+  `visibility: hidden`, `opacity: 0` and the standard 1px visually-hidden/sr-only pattern are
+  skipped. Generalized `overflow`/`clip-path`/legacy `clip` clipping, positioned descendants
+  escaping an overflow box, and text behind an opaque overlay or fixed chrome are not modeled, so
+  they can still be collected as painted text.
+- **Contrast bands scroll the window.** Text inside a page-level inner scroller (`body`/`main`
+  with its own scroll) is still collected for runs and tokens, but the contrast pass cannot bring
+  off-viewport runs into the screenshot.
+- **Browser-drawn control colours are treated as painted colours.** An unstyled input's default
+  border, disabled control palette, dark `color-scheme` defaults and similar UA-drawn colours are
+  not suppressed as page palette drift unless the element is hidden by the rules above.
+
 ## Development
 
 Setup, the two test suites and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md).
