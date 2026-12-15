@@ -76,6 +76,13 @@ export interface LinkRow {
   readonly url: string;
 }
 
+/** A colour the page paints as the browser resolved it, with its alpha kept truthfully. */
+export interface PaintedColour {
+  readonly hex: string;
+  /** 0..1, rounded to four decimals. 1 is opaque. */
+  readonly alpha: number;
+}
+
 export interface LayoutData {
   readonly url: string;
   readonly viewportWidth: number;
@@ -89,8 +96,8 @@ export interface LayoutData {
   readonly clipped: readonly ClippedRow[];
   readonly links: readonly LinkRow[];
   readonly ids: readonly string[];
-  /** Every colour the page declares, as `#rrggbb`, or empty unless it was asked for. */
-  readonly colours: readonly string[];
+  /** Every colour the page paints, with alpha, or empty unless it was asked for. */
+  readonly colours: readonly PaintedColour[];
 }
 
 export interface CollectSettings {
@@ -105,10 +112,168 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const documentElement = document.documentElement;
   const viewportWidth = documentElement.clientWidth;
 
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (element: Element): CSSStyleDeclaration => {
+    const cached = styleCache.get(element);
+    if (cached) return cached;
+    const style = getComputedStyle(element);
+    styleCache.set(element, style);
+    return style;
+  };
+
+  /* colour parsing ------------------------------------------------------ */
+  // Computed colours are read as the CSS the browser serialised, not round-tripped through
+  // an 8-bit canvas: canvas stores premultiplied pixels, so a translucent palette colour
+  // (rgba(245, 245, 245, 0.18)) comes back as a neighbouring hex (#f4f4f4). Parsing the
+  // sRGB forms keeps the exact channels and alpha; other CSS Color 4 spaces are painted
+  // opaque through the canvas once, with alpha parsed separately.
+  const clamp = (value: number, minimum: number, maximum: number): number =>
+    Math.max(minimum, Math.min(maximum, value));
+  const toByte = (value: number): number => Math.round(clamp(value, 0, 255));
+  const parseFraction = (token: string): number => {
+    const text = token.trim();
+    const number = Number.parseFloat(text);
+    if (!Number.isFinite(number)) return 1;
+    return clamp(text.endsWith("%") ? number / 100 : number, 0, 1);
+  };
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+
+  interface ColourReading {
+    readonly r: number;
+    readonly g: number;
+    readonly b: number;
+    readonly alpha: number;
+  }
+
+  const readColour = (input: string): ColourReading => {
+    const value = input.trim().toLowerCase();
+    if (value === "" || value === "transparent") return { r: 0, g: 0, b: 0, alpha: 0 };
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(value);
+    if (hex) {
+      const digits = hex[1] ?? "";
+      const expanded = digits.length === 3 ? digits.split("").map((digit) => digit + digit).join("") : digits;
+      const channel = (offset: number): number => Number.parseInt(expanded.slice(offset, offset + 2), 16);
+      return { r: channel(0), g: channel(2), b: channel(4), alpha: 1 };
+    }
+    const rgb = /^rgba?\(([^)]+)\)$/.exec(value);
+    if (rgb) {
+      const inner = rgb[1] ?? "";
+      let channels: string[];
+      let alphaToken: string | undefined;
+      if (inner.includes(",")) {
+        const parts = inner.split(",").map((part) => part.trim());
+        channels = parts.slice(0, 3);
+        alphaToken = parts[3];
+      } else {
+        const [colourPart, alphaPart] = inner.split("/");
+        channels = (colourPart ?? "").trim().split(/\s+/);
+        alphaToken = alphaPart?.trim();
+      }
+      const parsed = channels.slice(0, 3).map((part) => {
+        const text = part.trim();
+        const number = Number.parseFloat(text);
+        if (!Number.isFinite(number)) return 0;
+        return toByte(text.endsWith("%") ? number * 2.55 : number);
+      });
+      const alpha = alphaToken === undefined ? 1 : parseFraction(alphaToken);
+      return { r: parsed[0] ?? 0, g: parsed[1] ?? 0, b: parsed[2] ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+    }
+    const srgb = /^color\(\s*srgb\s+([^)]+)\)$/.exec(value);
+    if (srgb) {
+      const inner = srgb[1] ?? "";
+      const [colourPart, alphaPart] = inner.split("/");
+      const parsed = (colourPart ?? "").trim().split(/\s+/).slice(0, 3).map((part) => {
+        const text = part.trim();
+        const number = Number.parseFloat(text);
+        if (!Number.isFinite(number)) return 0;
+        const component = text.endsWith("%") ? number / 100 : number;
+        return toByte(clamp(component, 0, 1) * 255);
+      });
+      const alpha = alphaPart === undefined ? 1 : parseFraction(alphaPart.trim());
+      return { r: parsed[0] ?? 0, g: parsed[1] ?? 0, b: parsed[2] ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+    }
+    // Any other colour space (oklch, lab, display-p3, ...): parse alpha, then ask the
+    // canvas to convert the opaque colour to sRGB bytes. Alpha never enters that draw.
+    let alpha = 1;
+    const slash = /\/([^/()]+)\)\s*$/.exec(value);
+    if (slash?.[1]) alpha = parseFraction(slash[1]);
+    const opaque = value.replace(/\s*\/[^/()]+\)\s*$/, ")");
+    if (!context) return { r: 0, g: 0, b: 0, alpha };
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = opaque;
+    context.fillRect(0, 0, 1, 1);
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+    return { r: red ?? 0, g: green ?? 0, b: blue ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+  };
+  const toRgba = (value: string): [number, number, number, number] => {
+    const colour = readColour(value);
+    return [colour.r, colour.g, colour.b, Math.round(colour.alpha * 255)];
+  };
+  const hexOf = (colour: ColourReading): string =>
+    `#${[colour.r, colour.g, colour.b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+
+  /* visibility ---------------------------------------------------------- */
+  const ariaHiddenCache = new Map<Element, boolean>();
+  const isDecorative = (element: Element): boolean => {
+    const cached = ariaHiddenCache.get(element);
+    if (cached !== undefined) return cached;
+    const hidden = element.getAttribute("aria-hidden") === "true" || (element.parentElement !== null && isDecorative(element.parentElement));
+    ariaHiddenCache.set(element, hidden);
+    return hidden;
+  };
+
+  const opacityCache = new Map<Element, number>();
+  const effectiveOpacity = (element: Element): number => {
+    const cached = opacityCache.get(element);
+    if (cached !== undefined) return cached;
+    const own = Number.parseFloat(styleOf(element).opacity);
+    const value = (Number.isFinite(own) ? own : 1) * (element.parentElement ? effectiveOpacity(element.parentElement) : 1);
+    opacityCache.set(element, value);
+    return value;
+  };
+
+  /** The standard visually-hidden pattern: a 1px box that clips its own content away. */
+  const visuallyHiddenCache = new Map<Element, boolean>();
+  const isVisuallyHiddenPattern = (element: Element): boolean => {
+    const cached = visuallyHiddenCache.get(element);
+    if (cached !== undefined) return cached;
+    let hidden = false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 1 && rect.height <= 1) {
+      const style = styleOf(element);
+      const clipsVolume = style.overflowX !== "visible" || style.overflowY !== "visible";
+      const clipsShape = style.clip !== "auto" || style.clipPath !== "none";
+      if (clipsVolume || clipsShape) hidden = true;
+    }
+    if (!hidden && element.parentElement !== null) hidden = isVisuallyHiddenPattern(element.parentElement);
+    visuallyHiddenCache.set(element, hidden);
+    return hidden;
+  };
+
+  const hiddenByStyle = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = styleOf(node);
+      if (style.display === "none" || style.contentVisibility === "hidden") return true;
+    }
+    const style = styleOf(element);
+    if (style.visibility === "hidden" || style.visibility === "collapse") return true;
+    return effectiveOpacity(element) < 0.05;
+  };
+
   /** An element a reader can actually see: it has paint and it occupies a box. */
   const isShown = (element: Element): boolean => {
-    const style = getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) < 0.05) return false;
+    if (hiddenByStyle(element) || isVisuallyHiddenPattern(element)) return false;
+    const box = element.getBoundingClientRect();
+    return box.width > 1 && box.height > 1;
+  };
+
+  /** An element the layout box still carries, whatever a paint-hiding wrapper does. */
+  const isRendered = (element: Element): boolean => {
+    const style = styleOf(element);
+    if (style.display === "none" || style.visibility === "hidden") return false;
     const box = element.getBoundingClientRect();
     return box.width > 1 && box.height > 1;
   };
@@ -165,25 +330,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return parts.join(">");
   };
 
-  /** A CSS colour string read through a canvas: the one parser every CSS Color 4 form shares. */
-  const canvas = document.createElement("canvas");
-  canvas.width = 1;
-  canvas.height = 1;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  const toRgba = (value: string): [number, number, number, number] => {
-    if (!context) return [0, 0, 0, 255];
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = value;
-    context.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-    return [red ?? 0, green ?? 0, blue ?? 0, alpha ?? 255];
-  };
-
   /** The text an element paints itself, not what its descendants paint. */
   const ownText = (element: Element): boolean =>
     [...element.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
-
-  const isDecorative = (element: Element): boolean => element.getAttribute("aria-hidden") === "true";
 
   /** Every line box this element's own text occupies, in document coordinates. */
   const linesOf = (element: Element): LineRow[] => {
@@ -300,9 +449,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   /** Inline-level, with the block that carries it saying something around it. A control in
    *  a row of controls shares no text with its neighbours and is not in a sentence. */
   const isInSentence = (element: Element): boolean => {
-    if (!INLINE_LEVEL.has(getComputedStyle(element).display)) return false;
+    if (!INLINE_LEVEL.has(styleOf(element).display)) return false;
     let container = element.parentElement;
-    while (container && INLINE_LEVEL.has(getComputedStyle(container).display)) container = container.parentElement;
+    while (container && INLINE_LEVEL.has(styleOf(container).display)) container = container.parentElement;
     if (!container) return false;
     return [...container.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
   };
@@ -337,7 +486,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (style.content === "none" || style.position !== "absolute") continue;
       if (Number.parseFloat(style.top) !== 0 || Number.parseFloat(style.left) !== 0) continue;
       let ancestor = element.parentElement;
-      while (ancestor && getComputedStyle(ancestor).position === "static") ancestor = ancestor.parentElement;
+      while (ancestor && styleOf(ancestor).position === "static") ancestor = ancestor.parentElement;
       if (!ancestor) continue;
       stretched = true;
       const ancestorBox = ancestor.getBoundingClientRect();
@@ -489,29 +638,35 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (hidden > 1) clipped.push({ selector: labelOf(element), hidden, visible: element.clientWidth });
   }
 
-  /* declared colours ----------------------------------------------------- */
-  // Only when a tokens file is configured: the palette the page declares, as the
-  // browser resolved it, so a colour outside the tokens can be named exactly.
-  const colours: string[] = [];
+  /* painted colours ------------------------------------------------------ */
+  // Only when a tokens file is configured: the palette the page paints, as the browser
+  // resolved it, so a colour outside the tokens can be named exactly. Hidden and
+  // visually-hidden subtrees are not paint, an element's own aria-hidden skips it, and an
+  // unpainted border is not a colour the page paints.
+  const colours: PaintedColour[] = [];
   if (settings.colours) {
     const seen = new Set<string>();
     const keep = (value: string): void => {
-      const [red, green, blue, alpha] = toRgba(value);
-      if (alpha === 0) return;
-      const hex = `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-      if (seen.has(hex)) return;
-      seen.add(hex);
-      colours.push(hex);
+      const colour = readColour(value);
+      if (colour.alpha <= 0) return;
+      const hex = hexOf(colour);
+      const key = `${hex}@${colour.alpha}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      colours.push({ hex, alpha: colour.alpha });
     };
     for (const element of walkedElements) {
-      if (isDecorative(element) || !isShown(element)) continue;
-      const style = getComputedStyle(element);
+      if (element.getAttribute("aria-hidden") === "true" || !isShown(element)) continue;
+      const style = styleOf(element);
       keep(style.color);
       keep(style.backgroundColor);
-      keep(style.borderTopColor);
-      keep(style.borderRightColor);
-      keep(style.borderBottomColor);
-      keep(style.borderLeftColor);
+      const sides = ["top", "right", "bottom", "left"] as const;
+      for (const side of sides) {
+        const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+        const borderStyle = style.getPropertyValue(`border-${side}-style`);
+        if (width <= 0 || borderStyle === "none" || borderStyle === "hidden") continue;
+        keep(style.getPropertyValue(`border-${side}-color`));
+      }
     }
   }
 
@@ -520,7 +675,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   // and the caller checks a page link against the pages it was asked to measure.
   const links: LinkRow[] = [];
   for (const element of document.querySelectorAll("a[href], area[href]")) {
-    if (isDecorative(element) || !isShown(element)) continue;
+    if (element.getAttribute("aria-hidden") === "true" || !isRendered(element)) continue;
     links.push({
       selector: labelOf(element),
       href: element.getAttribute("href") ?? "",

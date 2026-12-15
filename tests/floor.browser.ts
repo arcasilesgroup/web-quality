@@ -398,6 +398,33 @@ describe("same-origin links", () => {
   }, 60_000);
 });
 
+describe("links a hidden wrapper still renders", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <main id="top"><p>Read <a href="#top">the method</a>.</p></main>
+  <span class="sr-only"><a href="#sr-missing">Skip</a></span>
+  <div style="opacity: 0"><a href="#faded-missing">Faded</a></div>
+</body>
+</html>`;
+
+  test("a broken fragment inside an sr-only or opacity:0 wrapper is still reported", async () => {
+    writeFileSync(join(root, "hidden-links.html"), PAGE);
+    const result = await runFloor({ targets: [target("hidden-links.html")], widths: [390], checks: ["links"] });
+    const messages = result.findings.map((finding) => finding.message).join("\n");
+    expect(messages).toContain('links to "#sr-missing"');
+    expect(messages).toContain('links to "#faded-missing"');
+    expect(messages).not.toContain('"#top"');
+  }, 60_000);
+});
+
 describe("the optional DTCG token check", () => {
   test("runs only when a tokens file is configured, and names the colour it does not define", async () => {
     writeFileSync(join(root, "tokens.html"), TOKENS_PAGE);
@@ -419,6 +446,291 @@ describe("the optional DTCG token check", () => {
     });
     expect(covered.findings).toEqual([]);
   }, 60_000);
+});
+
+describe("colours the page paints truthfully", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 16px/1.5 system-ui, sans-serif; }
+  .hair { border: 1px solid rgba(39, 39, 39, 0.16); color: rgba(39, 39, 39, 0.16); }
+  .wash { background: rgba(245, 245, 245, 0.18); }
+  .mix { color: color-mix(in srgb, #f5f5f5 5%, transparent); background: color-mix(in srgb, #f5f5f5 8%, transparent); }
+</style>
+</head>
+<body>
+  <p class="hair">Hairline border and ink</p>
+  <p class="wash">Wash ground</p>
+  <p class="mix">Mixed ink</p>
+  <div aria-hidden="true"><span style="color: #272727">Decorative duplicate</span></div>
+  <!--DRIFT-->
+</body>
+</html>`;
+
+  test("translucent derivations of tokens are not reported", async () => {
+    writeFileSync(join(root, "translucent-tokens.html"), PAGE);
+    const result = await runFloor({
+      targets: [target("translucent-tokens.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 60_000);
+
+  test("an opaque colour outside the tokens is still named, and no neighbour hex is invented", async () => {
+    writeFileSync(join(root, "translucent-drift.html"), PAGE.replace("<!--DRIFT-->", '<p style="color: #123456">Drift</p>'));
+    const result = await runFloor({
+      targets: [target("translucent-drift.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 60_000);
+
+  test("a colour painted inside an aria-hidden layer is still named", async () => {
+    writeFileSync(
+      join(root, "aria-hidden-decor.html"),
+      PAGE.replace("<!--DRIFT-->", '<div aria-hidden="true"><span style="background: #123456">Decor</span></div>'),
+    );
+    const result = await runFloor({
+      targets: [target("aria-hidden-decor.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 60_000);
+});
+
+describe("text that is not painted", () => {
+  const MASKED_TABS = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 14px/1.5 system-ui, sans-serif; }
+  .shell { position: relative; width: 300px; border: 1px solid #cccccc; background: #e9e9e9; padding: 4px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tabs button { width: 100%; min-height: 44px; border: 0; background: transparent; color: #272727; }
+  .overlay { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #e9e9e9; z-index: 2; pointer-events: none; }
+  .overlay span { display: grid; place-items: center; color: #f5f5f5; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="tabs" role="tablist" aria-label="Divisions">
+      <button type="button" role="tab" aria-selected="true">Events</button>
+      <button type="button" role="tab">Tech</button>
+      <button type="button" role="tab">Community</button>
+    </div>
+    <div class="overlay" aria-hidden="true"><span>Events</span><span>Tech</span><span>Community</span></div>
+  </div>
+</body>
+</html>`;
+
+  const HIDDEN_DUPLICATES = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .stage { position: relative; height: 48px; }
+  .stage > span, .stage > div { position: absolute; top: 0; left: 0; }
+  .sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .clipped { width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+  .faded { opacity: 0; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <span>Visible label</span>
+    <span class="sr-only"><span>Screen reader duplicate</span></span>
+    <div class="clipped"><span>Clipped duplicate</span></div>
+    <div class="faded"><span>Faded duplicate</span></div>
+  </div>
+</body>
+</html>`;
+
+  test("a masked aria-hidden duplicate layer produces no overlap or contrast finding", async () => {
+    writeFileSync(join(root, "masked-tabs.html"), MASKED_TABS);
+    const result = await runFloor({
+      targets: [target("masked-tabs.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("sr-only, fully clipped and opacity:0 descendants are not painted text", async () => {
+    writeFileSync(join(root, "hidden-duplicates.html"), HIDDEN_DUPLICATES);
+    const result = await runFloor({
+      targets: [target("hidden-duplicates.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+});
+
+describe("cold and warm browsers measure the same page the same way", () => {
+  test("a slow lazy image that shifts the layout is waited for before sampling", async () => {
+    const bands = Array.from(
+      { length: 12 },
+      (_, index) => `<p style="margin: 0; height: 900px; padding-top: 20px">Band ${index} readable text on white paper.</p>`,
+    ).join("");
+    const pageFor = (delay: number): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  img { display: block; width: 300px; }
+  .block { height: 700px; background: #111111; }
+</style>
+</head>
+<body>
+  ${bands}
+  <img loading="lazy" src="/slow.png?delay=${delay}" alt="photo">
+  <p style="margin: 40px 0 0">A readable sentence on white paper.</p>
+  <div class="block"></div>
+  <p>Footer sentence on white paper.</p>
+</body>
+</html>`;
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(pageFor(Number(url.searchParams.get("delay") ?? 0)), {
+            headers: { "content-type": "text/html" },
+          });
+        }
+        if (url.pathname === "/slow.png") {
+          const delay = Number(url.searchParams.get("delay") ?? 0);
+          if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="500"><rect width="600" height="500" fill="#111111"/></svg>',
+            { headers: { "content-type": "image/svg+xml" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      const cold = await runFloor({
+        targets: [{ label: "/cold", url: `${base}/page?delay=600` }],
+        widths: [390],
+        checks: ["contrast", "overlap"],
+      });
+      const warm = await runFloor({
+        targets: [{ label: "/warm", url: `${base}/page?delay=0` }],
+        widths: [390],
+        checks: ["contrast", "overlap"],
+      });
+      expect(cold.findings).toEqual([]);
+      expect(warm.findings).toEqual(cold.findings);
+    } finally {
+      server.stop(true);
+    }
+  }, 180_000);
+
+  test("a late lazy image shifts after the load's layout shift was already read", async () => {
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(
+            `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  img { display: block; max-width: 100%; height: auto; }
+</style>
+</head>
+<body>
+  <img loading="lazy" src="/slow.svg" alt="hero">
+  <p>Readable text that moves when the image arrives.</p>
+</body>
+</html>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url.pathname === "/slow.svg") {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="500"><rect width="600" height="500" fill="#111111"/></svg>',
+            { headers: { "content-type": "image/svg+xml" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      const result = await runFloor({
+        targets: [{ label: "/late-image", url: `${base}/page` }],
+        widths: [390],
+        checks: ["vitals"],
+      });
+      expect(result.findings).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  }, 120_000);
+
+  test("background art is waited for once before sampling, not on every settle", async () => {
+    let backgroundRequests = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(
+            `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .art { display: none; background-image: url(/bg.svg); }
+</style>
+</head>
+<body><p>Readable text on white paper.</p><div class="art"></div></body>
+</html>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url.pathname === "/bg.svg") {
+          backgroundRequests += 1;
+          return new Response("missing", { status: 404 });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      await runFloor({
+        targets: [{ label: "/background", url: `${base}/page` }],
+        widths: [390],
+        checks: ["contrast"],
+      });
+      expect(backgroundRequests).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  }, 120_000);
 });
 
 describe("the targets WCAG 2.5.8 exempts", () => {

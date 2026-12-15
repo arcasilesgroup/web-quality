@@ -1,3 +1,40 @@
+# 1.0.1
+
+Accuracy for the three false-positive classes that turned a clean site red, kept deliberately
+narrow. The checks that remain are not weakened: real token drift, real overlaps and real contrast
+failures still fire.
+
+## Fixed
+
+- **Translucent colours are read truthfully.** The token pass used to round-trip every computed
+  colour through a 1×1 canvas and keep only its RGB hex. Canvas stores premultiplied pixels, so
+  `rgba(39, 39, 39, 0.16)` came back as `#252525` and `rgba(245, 245, 245, 0.18)` as `#f4f4f4`:
+  neighbouring hexes that were never declared. Computed sRGB colours are now parsed with their
+  alpha preserved (`color(srgb ...)` included), other CSS Color 4 spaces are converted opaque,
+  and a translucent derivation of a declared token is accepted while any other painted colour is
+  still reported. Border colours are collected only when the border is painted.
+- **Unambiguously non-painted text is not collected.** Descendants of `aria-hidden="true"`,
+  `display: none`, `visibility: hidden`, effective `opacity: 0`, and the standard visually-hidden
+  sr-only pattern (a 1px box that clips its own content) no longer contribute text runs to
+  overlap, contrast or alignment; `display: none`, `visibility: hidden`, effective `opacity: 0`
+  and the visually-hidden pattern also stop contributing painted colours. Colours painted by
+  descendants of `aria-hidden="true"` are still collected, while the element carrying the
+  attribute is skipped, so palette drift on decorative layers is reported. This removes the
+  duplicate-label overlap and contrast findings caused by an `aria-hidden` layer over accessible
+  controls.
+- **Contrast measurements are deterministic cold and warm.** Before colour collection the pass
+  waits for fonts, images (including lazy images made eager after the walk), background art,
+  finite animations and a stable layout; before contrast sampling it re-checks fonts, finite
+  animations and layout stability. Both wait for a presented frame after every scroll and style
+  change instead of sleeping a fixed 60ms. A cold browser no longer reports the extra findings
+  that disappeared on a second run.
+
+## Known limitations
+
+The limitations 1.0.1 leaves in place, with the conditions each one applies to, are listed under
+[Known limitations](README.md#known-limitations); they are tracked as follow-ups rather than
+modeled in 1.0.1.
+
 # 1.0.0
 
 The measurement engine ships as its own package, from its own repository. It is the same

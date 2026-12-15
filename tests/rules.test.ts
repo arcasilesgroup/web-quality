@@ -107,9 +107,20 @@ describe("broken links", () => {
 
 describe("colours the token file does not define", () => {
   test("each one is reported once, with the tokens file as the reference", () => {
-    const findings = tokenFindings(["#ff0000", "#00ff00"], new Set(["#00ff00"]), where);
+    const findings = tokenFindings(
+      [{ hex: "#ff0000", alpha: 1 }, { hex: "#00ff00", alpha: 1 }],
+      new Set(["#00ff00"]),
+      where,
+    );
     expect(findings).toHaveLength(1);
     expect(findings[0]?.message).toBe("#ff0000 is painted on the page and is not in the tokens file");
+  });
+
+  test("a translucent derivation of a declared token is allowed, and the alpha is kept in the finding", () => {
+    const tokens = new Set(["#272727", "#f5f5f5"]);
+    expect(tokenFindings([{ hex: "#272727", alpha: 0.16 }, { hex: "#f5f5f5", alpha: 0.05 }], tokens, where)).toEqual([]);
+    const missing = tokenFindings([{ hex: "#010203", alpha: 0.16 }], tokens, where);
+    expect(missing[0]?.message).toBe("rgba(1, 2, 3, 0.16) is painted on the page and is not in the tokens file");
   });
 });
 

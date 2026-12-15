@@ -2,7 +2,7 @@
 // and returns findings, so the wording can be tested on its own and the page pass stays
 // a pure measurement.
 
-import type { ClippedRow, LayoutData } from "./collect.ts";
+import type { ClippedRow, LayoutData, PaintedColour } from "./collect.ts";
 import { TARGET_SIZE, type Finding } from "./types.ts";
 
 export interface Where {
@@ -109,16 +109,38 @@ export function linkFindings(
   return findings;
 }
 
-/** Colours the page paints that the token file does not define. */
-export function tokenFindings(colours: readonly string[], tokens: ReadonlySet<string>, where: Where): Finding[] {
-  return colours
-    .filter((colour) => !tokens.has(colour))
-    .map((colour) => ({
+/** A painted colour as a finding quotes it: `#rrggbb` when opaque, `rgba(...)` when translucent. */
+function describeColour(colour: PaintedColour): string {
+  const hex = colour.hex.toLowerCase();
+  if (colour.alpha >= 1) return hex;
+  const red = Number.parseInt(hex.slice(1, 3), 16);
+  const green = Number.parseInt(hex.slice(3, 5), 16);
+  const blue = Number.parseInt(hex.slice(5, 7), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${Number(colour.alpha.toFixed(4))})`;
+}
+
+/**
+ * Colours the page paints that the token file does not define. A token is defined as an
+ * opaque sRGB colour, so a translucent derivation of a declared token (`rgba(39, 39, 39,
+ * 0.16)` over `#272727`) is allowed: its channels are in the palette, only its alpha is not.
+ */
+export function tokenFindings(colours: readonly PaintedColour[], tokens: ReadonlySet<string>, where: Where): Finding[] {
+  const findings: Finding[] = [];
+  const seen = new Set<string>();
+  for (const colour of colours) {
+    const hex = colour.hex.toLowerCase();
+    if (tokens.has(hex)) continue;
+    const key = `${hex}@${colour.alpha}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    findings.push({
       check: "tokens" as const,
       page: where.page,
       width: where.width,
-      message: `${colour} is painted on the page and is not in the tokens file`,
-    }));
+      message: `${describeColour(colour)} is painted on the page and is not in the tokens file`,
+    });
+  }
+  return findings;
 }
 
 /** Controls a finger cannot hit, named with the box it actually got. A native control is a
