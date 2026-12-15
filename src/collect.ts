@@ -638,7 +638,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (hidden > 1) clipped.push({ selector: labelOf(element), hidden, visible: element.clientWidth });
   }
 
-  /* declared colours ----------------------------------------------------- */
+  /* painted colours ------------------------------------------------------ */
   // Only when a tokens file is configured: the palette the page paints, as the browser
   // resolved it, so a colour outside the tokens can be named exactly. Hidden and
   // visually-hidden subtrees are not paint, an element's own aria-hidden skips it, and an

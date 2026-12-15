@@ -70,7 +70,7 @@ root of the origin, unless `--routes` names the pages.
 | `touch-target` | the box a finger actually gets, stretched links included | WCAG 2.5.8: 24×24 CSS px; targets inline in a sentence and undersized targets with a clear 24px circle are exempt, and a native control under 24px is a warning to confirm |
 | `alignment` | like containers in one row, by where their first ink starts relative to their own top edge | 1px of tolerance across a row |
 | `reflow` | sideways scroll at 320px, with and without WCAG 1.4.12 text spacing; horizontal clipping under `overflow: hidden` | none |
-| `tokens` | the colours the page declares, when `--tokens` names a DTCG file; the pass is off without one | every colour the page paints is in the tokens file |
+| `tokens` | the colours the page paints, when `--tokens` names a DTCG file; the pass is off without one | every colour the page paints is in the tokens file; a translucent derivation of a declared token is accepted |
 | `vitals` | cumulative layout shift for the load; largest contentful paint reported, never gated | CLS 0 |
 | `axe` | axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, at every width and again in forced colours | axe's own thresholds |
 
@@ -184,14 +184,17 @@ the image ships is never used.
 - **Non-painted text is limited to unambiguous cases.** `aria-hidden` subtrees, `display: none`,
   `visibility: hidden`, `opacity: 0` and the standard 1px visually-hidden/sr-only pattern are
   skipped. Generalized `overflow`/`clip-path`/legacy `clip` clipping, positioned descendants
-  escaping an overflow box, and text behind an opaque overlay or fixed chrome are not modeled, so
-  they can still be collected as painted text.
+  escaping an overflow box, and text behind an opaque overlay or fixed chrome (such as a fixed
+  cookie banner over body text) are not modeled, so they can still be collected as painted text
+  and reported as overlaps or measured against the visible pixels.
 - **Contrast bands scroll the window.** Text inside a page-level inner scroller (`body`/`main`
   with its own scroll) is still collected for runs and tokens, but the contrast pass cannot bring
   off-viewport runs into the screenshot.
 - **Browser-drawn control colours are treated as painted colours.** An unstyled input's default
-  border, disabled control palette, dark `color-scheme` defaults and similar UA-drawn colours are
-  not suppressed as page palette drift unless the element is hidden by the rules above.
+  border (such as `#767676`), disabled/GrayText palette, dark `color-scheme` defaults and UA-drawn
+  elements such as `hr`/`fieldset` are collected like any other painted colour and not suppressed as
+  page palette drift unless the element is hidden by the rules above. An authored colour equal to
+  a UA default is indistinguishable from it.
 
 ## Development
 

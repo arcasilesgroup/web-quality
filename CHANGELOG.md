@@ -22,27 +22,18 @@ failures still fire.
   attribute is skipped, so palette drift on decorative layers is reported. This removes the
   duplicate-label overlap and contrast findings caused by an `aria-hidden` layer over accessible
   controls.
-- **Contrast measurements are deterministic cold and warm.** The pass waits for fonts, images
-  (including lazy images made eager after the walk), finite animations and a stable layout before
-  colour collection and before contrast sampling, and waits for a presented frame after every
-  scroll and style change instead of sleeping a fixed 60ms. A cold browser no longer reports the
-  extra findings that disappeared on a second run.
+- **Contrast measurements are deterministic cold and warm.** Before colour collection the pass
+  waits for fonts, images (including lazy images made eager after the walk), background art,
+  finite animations and a stable layout; before contrast sampling it re-checks fonts, finite
+  animations and layout stability. Both wait for a presented frame after every scroll and style
+  change instead of sleeping a fixed 60ms. A cold browser no longer reports the extra findings
+  that disappeared on a second run.
 
 ## Known limitations
 
-These are tracked as follow-ups rather than modeled in 1.0.1:
-
-- Generalized clipping and occlusion beyond the rules above are not modeled. Text clipped by
-  `overflow`/`clip-path`/legacy `clip`, positioned descendants that escape an overflow container,
-  and text hidden behind an opaque overlay or fixed chrome (such as a fixed cookie banner over
-  body text) are still collected and can still be reported as overlaps or measured against the
-  visible pixels.
-- Off-viewport text inside a page-level inner scroller (`body`/`main` scrolling instead of the
-  window) is collected for run/token checks but the contrast band pass only scrolls the window.
-- Browser-drawn form-control colours (default input borders such as `#767676`, disabled/GrayText
-  states, dark `color-scheme` palettes, and UA-drawn elements such as `hr`/`fieldset`) are
-  collected like any other painted colour unless the element is hidden by the rules above. An
-  authored colour equal to a UA default is indistinguishable from it.
+The limitations 1.0.1 leaves in place, with the conditions each one applies to, are listed under
+[Known limitations](README.md#known-limitations); they are tracked as follow-ups rather than
+modeled in 1.0.1.
 
 # 1.0.0
 
