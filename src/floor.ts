@@ -35,8 +35,8 @@ const DEVICE_SCALE = 2;
 /** WCAG 1.4.12: a reader may apply their own spacing; the page has to survive it. */
 const TEXT_SPACING =
   "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }";
-/** How long the page gets to settle before the load's layout shift is read. */
-const SETTLE_MS = 250;
+/** How long the layout fingerprint may take to stop moving before a page is sampled anyway. */
+const SETTLE_ATTEMPTS = 30;
 
 interface Settings {
   readonly checks: ReadonlySet<CheckName>;
@@ -100,19 +100,168 @@ async function open(browser: Browser, target: FloorTarget, width: number, storag
   return page;
 }
 
+/**
+ * Wait until fonts, images, finite animations and the layout itself have stopped moving.
+ * After the walk every lazy image is made eager, so a below-the-fold image that was not
+ * triggered yet still loads before its geometry is read.
+ */
+async function settle(page: Page, forceImages = false): Promise<void> {
+  await page.evaluate(async ([attempts, force]) => {
+    if (document.fonts && typeof document.fonts.ready?.then === "function") {
+      await document.fonts.ready.catch(() => undefined);
+    }
+    if (force) {
+      for (const image of document.images) {
+        if (image.loading === "lazy" && !image.complete) image.loading = "eager";
+      }
+    }
+    const waitImage = (image: HTMLImageElement): Promise<void> =>
+      new Promise((resolve) => {
+        // A lazy image far below the fold has not started loading and never fires a load
+        // event until the walk scrolls to it; waiting on it here would hang the page.
+        if (image.loading === "lazy" && !image.complete && image.currentSrc === "") {
+          resolve();
+          return;
+        }
+        const done = (): void => {
+          if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
+          else resolve();
+        };
+        if (image.complete) {
+          done();
+          return;
+        }
+        const timer = setTimeout(() => resolve(), 10_000);
+        const finish = (): void => {
+          clearTimeout(timer);
+          done();
+        };
+        image.addEventListener("load", finish, { once: true });
+        image.addEventListener("error", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    await Promise.all([...document.images].map(waitImage));
+
+    const backgroundUrls = new Set<string>();
+    const all = document.body ? [document.body, ...document.querySelectorAll("body *")] : [];
+    for (const element of all) {
+      const background = getComputedStyle(element).backgroundImage;
+      if (!background || background === "none") continue;
+      for (const match of background.matchAll(/url\((["']?)(.*?)\1\)/g)) {
+        const url = match[2];
+        if (url && !url.startsWith("data:")) backgroundUrls.add(url);
+      }
+    }
+    await Promise.all(
+      [...backgroundUrls].map(
+        (url) =>
+          new Promise<void>((resolve) => {
+            const image = new Image();
+            const done = (): void => {
+              if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
+              else resolve();
+            };
+            const timer = setTimeout(() => resolve(), 10_000);
+            const finish = (): void => {
+              clearTimeout(timer);
+              done();
+            };
+            image.addEventListener("load", finish, { once: true });
+            image.addEventListener("error", () => {
+              clearTimeout(timer);
+              resolve();
+            }, { once: true });
+            image.src = url;
+            if (image.complete) finish();
+          }),
+      ),
+    );
+
+    // Finite entrance animations and transitions are part of layout settling; infinite
+    // ambient loops are not waited for, and a long one cannot hold the whole run.
+    const animations = typeof document.getAnimations === "function" ? document.getAnimations() : [];
+    const finite = animations.filter((animation) => {
+      try {
+        const timing = animation.effect?.getComputedTiming?.();
+        return !(timing && (timing.endTime === Infinity || timing.iterations === Infinity));
+      } catch {
+        return true;
+      }
+    });
+    if (finite.length > 0) {
+      await Promise.race([
+        Promise.all(finite.map((animation) => animation.finished.catch(() => undefined))),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    }
+
+    const fingerprint = (): string => {
+      const root = document.documentElement;
+      const body = document.body;
+      let checksum = 0;
+      let count = 0;
+      const nodes = body ? [body, ...document.querySelectorAll("body *")] : [root];
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        checksum =
+          (Math.imul(checksum, 31) +
+            Math.round(rect.left * 10) +
+            Math.round(rect.top * 10) +
+            Math.round(rect.width * 10) +
+            Math.round(rect.height * 10)) |
+          0;
+        count += 1;
+      }
+      return `${root.scrollWidth}x${root.scrollHeight}|${body?.scrollWidth ?? 0}x${body?.scrollHeight ?? 0}|${count}|${checksum}`;
+    };
+    const frame = (): Promise<void> =>
+      new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    let previous = fingerprint();
+    let stable = 0;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      await frame();
+      await frame();
+      const current = fingerprint();
+      if (current === previous) {
+        stable += 1;
+        if (stable >= 2) return;
+      } else {
+        stable = 0;
+        previous = current;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }, [SETTLE_ATTEMPTS, forceImages] as const).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
+  await waitForPaint(page);
+}
+
+/** Resolve after the browser has presented a fresh frame. */
+async function waitForPaint(page: Page): Promise<void> {
+  await page
+    .evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    )
+    .catch(() => undefined);
+}
+
+/** Scroll to a band and wait for the scroll to be laid out and painted before sampling it. */
+async function scrollToAndWait(page: Page, top: number): Promise<number> {
+  return page.evaluate(async (target) => {
+    window.scrollTo(0, target);
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    return window.scrollY;
+  }, top);
+}
+
 /** Walk the page once, so a reveal-on-scroll section is measured after it revealed. */
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(() => document.fonts?.ready.then(() => undefined)).catch(() => undefined);
-  await page.waitForTimeout(SETTLE_MS);
-}
-
-async function readVitals(page: Page): Promise<VitalsReading> {
-  return page.evaluate(() => {
-    const vitals = (window as unknown as { __webFloorVitals?: VitalsReading }).__webFloorVitals;
-    return vitals ?? { layoutShift: 0, largestContentfulPaint: null };
-  });
-}
-
 async function walk(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const step = 400;
@@ -122,6 +271,13 @@ async function walk(page: Page): Promise<void> {
     }
     window.scrollTo(0, 0);
     await new Promise((resolve) => setTimeout(resolve, 150));
+  });
+}
+
+async function readVitals(page: Page): Promise<VitalsReading> {
+  return page.evaluate(() => {
+    const vitals = (window as unknown as { __webFloorVitals?: VitalsReading }).__webFloorVitals;
+    return vitals ?? { layoutShift: 0, largestContentfulPaint: null };
   });
 }
 
@@ -173,11 +329,17 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
     return contrastFindings(bitmap, runs, { page: where.page, width: where.width, level, scale: DEVICE_SCALE, topInDocument });
   };
 
+  // Fonts and layout are re-checked here, after every earlier pass has run and after the
+  // glyph paint is removed, so no sample is taken while the page is still settling.
+  await settle(page);
   await hideGlyphPaint(page);
+  await waitForPaint(page);
+  await scrollToAndWait(page, 0);
   // Pinned chrome needs its own ground before it is hidden from the bands below.
   const pinned = data.runs.filter((run) => run.fixed);
   if (pinned.length > 0) findings.push(...(await measure(pinned, 0)));
   await hidePinned(page);
+  await waitForPaint(page);
 
   const bands = new Map<number, RunRow[]>();
   for (const run of data.runs) {
@@ -188,10 +350,7 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
     bands.set(band, list);
   }
   for (const band of [...bands.keys()].sort((first, second) => first - second)) {
-    await page.evaluate((top) => window.scrollTo(0, top), band * VIEWPORT_HEIGHT);
-    await page.waitForTimeout(60);
-    // The page may be shorter than the band asked for, so read where it actually landed.
-    const scrolledTo = await page.evaluate(() => window.scrollY);
+    const scrolledTo = await scrollToAndWait(page, band * VIEWPORT_HEIGHT);
     findings.push(...(await measure(bands.get(band) ?? [], scrolledTo)));
   }
   return findings;
@@ -205,6 +364,8 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
     await settle(page);
     const vitals = await readVitals(page);
     await walk(page);
+    // Reveals, lazy images and late fonts all settle before anything is sampled or coloured.
+    await settle(page, true);
 
     const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
     const findings: Finding[] = [];
@@ -249,6 +410,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
     await settle(page);
     const vitals = await readVitals(page);
     await walk(page);
+    await settle(page, true);
     const scrollsSideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     // The collector measures everything in one pass; the reflow check reads only what it
     // found clipped, and pays for the rest rather than growing a second collector to keep

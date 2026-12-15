@@ -1,3 +1,32 @@
+# 1.0.1
+
+Accuracy for the three passes a clean site kept failing on. The checks are not weaker: real
+overlaps, real token drift and real contrast failures still fire.
+
+## Fixed
+
+- **Translucent colours are read truthfully.** The token pass used to round-trip every computed
+  colour through a 1×1 canvas and keep only its RGB hex. Canvas stores premultiplied pixels, so
+  `rgba(39, 39, 39, 0.16)` came back as `#252525` and `rgba(245, 245, 245, 0.18)` as `#f4f4f4`:
+  neighbouring hexes that were never declared. Computed sRGB colours are now parsed with their
+  alpha preserved (`color(srgb ...)` included), other CSS Color 4 spaces are converted opaque,
+  and a translucent derivation of a declared token is accepted while any other painted colour is
+  still reported. Border colours are collected only when the border is painted, and a control
+  border the browser itself draws (an unstyled input's default `#767676`) is not the page's
+  palette. Hidden, aria-hidden and fully clipped elements no longer contribute colours.
+- **Non-painted text is not text.** Descendants of `aria-hidden="true"`, screen-reader-only and
+  clipped text (`clip`, `clip-path`, `overflow`, 1px boxes), `opacity: 0` subtrees, and text hidden
+  behind an opaque element painted above it are no longer collected as painted runs. This removes
+  the overlap and contrast findings on masked duplicate tab layers and on fixed opaque chrome
+  covering body text, while two genuinely colliding runs are still reported. Contrast skips a run
+  only when opaque in-flow paint covers it; text under pinned chrome is still measured after the
+  pinned element is hidden.
+- **Contrast measurements are deterministic cold and warm.** The pass waits for fonts, images
+  (including lazy images made eager after the walk), finite animations and a stable layout before
+  colour collection and before contrast sampling, and waits for a presented frame after every
+  scroll and style change instead of sleeping a fixed 60ms. A cold browser no longer reports the
+  extra findings that disappeared on a second run.
+
 # 1.0.0
 
 The measurement engine ships as its own package, from its own repository. It is the same

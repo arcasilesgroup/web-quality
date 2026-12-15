@@ -421,6 +421,222 @@ describe("the optional DTCG token check", () => {
   }, 60_000);
 });
 
+describe("colours the page paints truthfully", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 16px/1.5 system-ui, sans-serif; }
+  .hair { border: 1px solid rgba(39, 39, 39, 0.16); color: rgba(39, 39, 39, 0.16); }
+  .wash { background: rgba(245, 245, 245, 0.18); }
+  .mix { color: color-mix(in srgb, #f5f5f5 5%, transparent); background: color-mix(in srgb, #f5f5f5 8%, transparent); }
+  input { margin-top: 12px; }
+</style>
+</head>
+<body>
+  <p class="hair">Hairline border and ink</p>
+  <p class="wash">Wash ground</p>
+  <p class="mix">Mixed ink</p>
+  <input name="website" aria-label="Website">
+  <div aria-hidden="true" style="color: #abcdef">Decorative duplicate</div>
+  <!--DRIFT-->
+</body>
+</html>`;
+
+  test("translucent derivations of tokens and browser-default control borders are not reported", async () => {
+    writeFileSync(join(root, "translucent-tokens.html"), PAGE);
+    const result = await runFloor({
+      targets: [target("translucent-tokens.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 60_000);
+
+  test("an opaque colour outside the tokens is still named, and no neighbour hex is invented", async () => {
+    writeFileSync(join(root, "translucent-drift.html"), PAGE.replace("<!--DRIFT-->", '<p style="color: #123456">Drift</p>'));
+    const result = await runFloor({
+      targets: [target("translucent-drift.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 60_000);
+});
+
+describe("text that is not painted", () => {
+  const MASKED_TABS = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 14px/1.5 system-ui, sans-serif; }
+  .shell { position: relative; width: 300px; border: 1px solid #cccccc; background: #e9e9e9; padding: 4px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tabs button { width: 100%; min-height: 44px; border: 0; background: transparent; color: #272727; }
+  .overlay { position: absolute; inset: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #272727; z-index: 2; pointer-events: none; clip-path: inset(0 66.666% 0 0 round 100px); }
+  .overlay span { display: grid; place-items: center; color: #f5f5f5; }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="tabs" role="tablist" aria-label="Divisions">
+      <button type="button" role="tab" aria-selected="true">Events</button>
+      <button type="button" role="tab">Tech</button>
+      <button type="button" role="tab">Community</button>
+    </div>
+    <div class="overlay" aria-hidden="true"><span>Events</span><span>Tech</span><span>Community</span></div>
+  </div>
+</body>
+</html>`;
+
+  const HIDDEN_DUPLICATES = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .stage { position: relative; height: 48px; }
+  .stage > span, .stage > div { position: absolute; top: 0; left: 0; }
+  .sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .clipped { width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+  .faded { opacity: 0; }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <span>Visible label</span>
+    <span class="sr-only"><span>Screen reader duplicate</span></span>
+    <div class="clipped"><span>Clipped duplicate</span></div>
+    <div class="faded"><span>Faded duplicate</span></div>
+  </div>
+</body>
+</html>`;
+
+  test("a masked aria-hidden duplicate layer and its covered label produce no overlap or contrast finding", async () => {
+    writeFileSync(join(root, "masked-tabs.html"), MASKED_TABS);
+    const result = await runFloor({
+      targets: [target("masked-tabs.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("sr-only, fully clipped and opacity:0 descendants are not painted text", async () => {
+    writeFileSync(join(root, "hidden-duplicates.html"), HIDDEN_DUPLICATES);
+    const result = await runFloor({
+      targets: [target("hidden-duplicates.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+});
+
+describe("an opaque fixed overlay over body text", () => {
+  function fixedOverlayPage(background: string): string {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 1500px; }
+  .behind { position: absolute; left: 20px; top: 800px; margin: 0; }
+  .dialog { position: fixed; left: 20px; top: 790px; width: 300px; padding: 12px; background: ${background}; color: #1a1a1a; z-index: 60; }
+  .dialog p { margin: 0; }
+</style>
+</head>
+<body>
+  <main><p class="behind">Page text under the dialog</p></main>
+  <div class="dialog" role="dialog" aria-label="Cookie preferences"><p>Dialog copy over the line</p></div>
+</body>
+</html>`;
+  }
+
+  test("is occlusion, not text over text", async () => {
+    writeFileSync(join(root, "opaque-overlay.html"), fixedOverlayPage("#ffffff"));
+    const result = await runFloor({ targets: [target("opaque-overlay.html")], widths: [390], checks: ["overlap"] });
+    expect(result.findings).toEqual([]);
+  }, 60_000);
+
+  test("a transparent fixed layer over text is still a real overlap", async () => {
+    writeFileSync(join(root, "transparent-overlay.html"), fixedOverlayPage("transparent"));
+    const result = await runFloor({ targets: [target("transparent-overlay.html")], widths: [390], checks: ["overlap"] });
+    expect(result.findings.length).toBeGreaterThan(0);
+  }, 60_000);
+});
+
+describe("cold and warm browsers measure the same page the same way", () => {
+  test("a slow lazy image that shifts the layout is waited for before sampling", async () => {
+    const bands = Array.from(
+      { length: 12 },
+      (_, index) => `<p style="margin: 0; height: 900px; padding-top: 20px">Band ${index} readable text on white paper.</p>`,
+    ).join("");
+    const pageFor = (delay: number): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  img { display: block; width: 300px; }
+  .block { height: 700px; background: #111111; }
+</style>
+</head>
+<body>
+  ${bands}
+  <img loading="lazy" src="/slow.png?delay=${delay}" alt="photo">
+  <p style="margin: 40px 0 0">A readable sentence on white paper.</p>
+  <div class="block"></div>
+  <p>Footer sentence on white paper.</p>
+</body>
+</html>`;
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(pageFor(Number(url.searchParams.get("delay") ?? 0)), {
+            headers: { "content-type": "text/html" },
+          });
+        }
+        if (url.pathname === "/slow.png") {
+          const delay = Number(url.searchParams.get("delay") ?? 0);
+          if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="500"><rect width="600" height="500" fill="#111111"/></svg>',
+            { headers: { "content-type": "image/svg+xml" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      const cold = await runFloor({
+        targets: [{ label: "/cold", url: `${base}/page?delay=600` }],
+        widths: [390],
+        checks: ["contrast", "overlap"],
+      });
+      const warm = await runFloor({
+        targets: [{ label: "/warm", url: `${base}/page?delay=0` }],
+        widths: [390],
+        checks: ["contrast", "overlap"],
+      });
+      expect(cold.findings).toEqual([]);
+      expect(warm.findings).toEqual(cold.findings);
+    } finally {
+      server.stop(true);
+    }
+  }, 180_000);
+});
+
 describe("the targets WCAG 2.5.8 exempts", () => {
   test("an inline-block link in a sentence is exempt", async () => {
     writeFileSync(

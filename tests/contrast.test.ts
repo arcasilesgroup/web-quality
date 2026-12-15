@@ -90,6 +90,7 @@ function run(overrides: Partial<RunRow> = {}): RunRow {
     fontSize: 16,
     fontWeight: 400,
     fixed: false,
+    covered: false,
     ...overrides,
   };
 }
@@ -139,5 +140,9 @@ describe("the ground under a run", () => {
 
   test("a run with no ink at all is not painted, and is not measured", () => {
     expect(contrastFindings(bitmapWithPatch(0), [run({ ink: [255, 255, 255, 0] })], options)).toEqual([]);
+  });
+
+  test("a run whose glyphs are covered by an opaque element above it is not measured", () => {
+    expect(contrastFindings(bitmapWithPatch(0), [run({ covered: true, ink: [170, 170, 170, 255] })], options)).toEqual([]);
   });
 });

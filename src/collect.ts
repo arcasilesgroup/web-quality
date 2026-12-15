@@ -35,6 +35,12 @@ export interface RunRow {
   readonly fontWeight: number;
   /** A pinned element paints over the page and needs its own ground. */
   readonly fixed: boolean;
+  /**
+   * Opaque, in-flow paint sits above every line of this run: the text is not visible
+   * there (a masked layer over a duplicated label). Pinned paint is excluded because the
+   * contrast pass hides it before sampling the ground underneath.
+   */
+  readonly covered: boolean;
 }
 
 export interface OverlapRow {
@@ -76,6 +82,13 @@ export interface LinkRow {
   readonly url: string;
 }
 
+/** A colour the page paints as the browser resolved it, with its alpha kept truthfully. */
+export interface PaintedColour {
+  readonly hex: string;
+  /** 0..1, rounded to four decimals. 1 is opaque. */
+  readonly alpha: number;
+}
+
 export interface LayoutData {
   readonly url: string;
   readonly viewportWidth: number;
@@ -89,8 +102,8 @@ export interface LayoutData {
   readonly clipped: readonly ClippedRow[];
   readonly links: readonly LinkRow[];
   readonly ids: readonly string[];
-  /** Every colour the page declares, as `#rrggbb`, or empty unless it was asked for. */
-  readonly colours: readonly string[];
+  /** Every colour the page paints, with alpha, or empty unless it was asked for. */
+  readonly colours: readonly PaintedColour[];
 }
 
 export interface CollectSettings {
@@ -105,12 +118,434 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const documentElement = document.documentElement;
   const viewportWidth = documentElement.clientWidth;
 
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (element: Element): CSSStyleDeclaration => {
+    const cached = styleCache.get(element);
+    if (cached) return cached;
+    const style = getComputedStyle(element);
+    styleCache.set(element, style);
+    return style;
+  };
+
+  /* colour parsing ------------------------------------------------------ */
+  // Computed colours are read as the CSS the browser serialised, not round-tripped through
+  // an 8-bit canvas: canvas stores premultiplied pixels, so a translucent palette colour
+  // (rgba(245, 245, 245, 0.18)) comes back as a neighbouring hex (#f4f4f4). Parsing the
+  // sRGB forms keeps the exact channels and alpha; other CSS Color 4 spaces are painted
+  // opaque through the canvas once, with alpha parsed separately.
+  const clamp = (value: number, minimum: number, maximum: number): number =>
+    Math.max(minimum, Math.min(maximum, value));
+  const toByte = (value: number): number => Math.round(clamp(value, 0, 255));
+  const parseFraction = (token: string): number => {
+    const text = token.trim();
+    const number = Number.parseFloat(text);
+    if (!Number.isFinite(number)) return 1;
+    return clamp(text.endsWith("%") ? number / 100 : number, 0, 1);
+  };
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+
+  interface ColourReading {
+    readonly r: number;
+    readonly g: number;
+    readonly b: number;
+    readonly alpha: number;
+  }
+
+  const readColour = (input: string): ColourReading => {
+    const value = input.trim().toLowerCase();
+    if (value === "" || value === "transparent") return { r: 0, g: 0, b: 0, alpha: 0 };
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(value);
+    if (hex) {
+      const digits = hex[1] ?? "";
+      const expanded = digits.length === 3 ? digits.split("").map((digit) => digit + digit).join("") : digits;
+      const channel = (offset: number): number => Number.parseInt(expanded.slice(offset, offset + 2), 16);
+      return { r: channel(0), g: channel(2), b: channel(4), alpha: 1 };
+    }
+    const rgb = /^rgba?\(([^)]+)\)$/.exec(value);
+    if (rgb) {
+      const inner = rgb[1] ?? "";
+      let channels: string[];
+      let alphaToken: string | undefined;
+      if (inner.includes(",")) {
+        const parts = inner.split(",").map((part) => part.trim());
+        channels = parts.slice(0, 3);
+        alphaToken = parts[3];
+      } else {
+        const [colourPart, alphaPart] = inner.split("/");
+        channels = (colourPart ?? "").trim().split(/\s+/);
+        alphaToken = alphaPart?.trim();
+      }
+      const parsed = channels.slice(0, 3).map((part) => {
+        const text = part.trim();
+        const number = Number.parseFloat(text);
+        if (!Number.isFinite(number)) return 0;
+        return toByte(text.endsWith("%") ? number * 2.55 : number);
+      });
+      const alpha = alphaToken === undefined ? 1 : parseFraction(alphaToken);
+      return { r: parsed[0] ?? 0, g: parsed[1] ?? 0, b: parsed[2] ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+    }
+    const srgb = /^color\(\s*srgb\s+([^)]+)\)$/.exec(value);
+    if (srgb) {
+      const inner = srgb[1] ?? "";
+      const [colourPart, alphaPart] = inner.split("/");
+      const parsed = (colourPart ?? "").trim().split(/\s+/).slice(0, 3).map((part) => {
+        const text = part.trim();
+        const number = Number.parseFloat(text);
+        if (!Number.isFinite(number)) return 0;
+        const component = text.endsWith("%") ? number / 100 : number;
+        return toByte(clamp(component, 0, 1) * 255);
+      });
+      const alpha = alphaPart === undefined ? 1 : parseFraction(alphaPart.trim());
+      return { r: parsed[0] ?? 0, g: parsed[1] ?? 0, b: parsed[2] ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+    }
+    // Any other colour space (oklch, lab, display-p3, ...): parse alpha, then ask the
+    // canvas to convert the opaque colour to sRGB bytes. Alpha never enters that draw.
+    let alpha = 1;
+    const slash = /\/([^/()]+)\)\s*$/.exec(value);
+    if (slash?.[1]) alpha = parseFraction(slash[1]);
+    const opaque = value.replace(/\s*\/[^/()]+\)\s*$/, ")");
+    if (!context) return { r: 0, g: 0, b: 0, alpha };
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = opaque;
+    context.fillRect(0, 0, 1, 1);
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+    return { r: red ?? 0, g: green ?? 0, b: blue ?? 0, alpha: Math.round(alpha * 10_000) / 10_000 };
+  };
+  const toRgba = (value: string): [number, number, number, number] => {
+    const colour = readColour(value);
+    return [colour.r, colour.g, colour.b, Math.round(colour.alpha * 255)];
+  };
+  const hexOf = (colour: ColourReading): string =>
+    `#${[colour.r, colour.g, colour.b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+
+  /* visibility and clipping --------------------------------------------- */
+  const ariaHiddenCache = new Map<Element, boolean>();
+  const isDecorative = (element: Element): boolean => {
+    const cached = ariaHiddenCache.get(element);
+    if (cached !== undefined) return cached;
+    const hidden = element.getAttribute("aria-hidden") === "true" || (element.parentElement !== null && isDecorative(element.parentElement));
+    ariaHiddenCache.set(element, hidden);
+    return hidden;
+  };
+
+  const opacityCache = new Map<Element, number>();
+  const effectiveOpacity = (element: Element): number => {
+    const cached = opacityCache.get(element);
+    if (cached !== undefined) return cached;
+    const own = Number.parseFloat(styleOf(element).opacity);
+    const value = (Number.isFinite(own) ? own : 1) * (element.parentElement ? effectiveOpacity(element.parentElement) : 1);
+    opacityCache.set(element, value);
+    return value;
+  };
+
+  const hiddenByStyle = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = styleOf(node);
+      if (style.display === "none" || style.contentVisibility === "hidden") return true;
+    }
+    const style = styleOf(element);
+    if (style.visibility === "hidden" || style.visibility === "collapse") return true;
+    return effectiveOpacity(element) < 0.05;
+  };
+
   /** An element a reader can actually see: it has paint and it occupies a box. */
   const isShown = (element: Element): boolean => {
-    const style = getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) < 0.05) return false;
+    if (hiddenByStyle(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width > 1 && box.height > 1;
+  };
+
+  interface Extent {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  }
+  const extentOf = (rect: DOMRect): Extent => ({
+    left: rect.left + scrollX,
+    top: rect.top + scrollY,
+    right: rect.right + scrollX,
+    bottom: rect.bottom + scrollY,
+  });
+  const lineExtent = (line: LineRow): Extent => ({
+    left: line.x,
+    top: line.y,
+    right: line.x + line.w,
+    bottom: line.y + line.h,
+  });
+  const intersect = (first: Extent, second: Extent): Extent => ({
+    left: Math.max(first.left, second.left),
+    top: Math.max(first.top, second.top),
+    right: Math.min(first.right, second.right),
+    bottom: Math.min(first.bottom, second.bottom),
+  });
+  const isEmpty = (extent: Extent): boolean => extent.right - extent.left <= 1 || extent.bottom - extent.top <= 1;
+  const parseLength = (token: string, basis: number): number => {
+    const text = token.trim();
+    if (text === "auto") return 0;
+    const number = Number.parseFloat(text);
+    if (!Number.isFinite(number)) return 0;
+    if (text.endsWith("%")) return (number / 100) * basis;
+    return number;
+  };
+
+  const applyClipPath = (element: Element, extent: Extent, box: Extent): Extent => {
+    const style = styleOf(element);
+    let out = extent;
+    const clip = style.clip;
+    if (clip && clip !== "auto") {
+      const match = /^rect\(([^)]+)\)$/.exec(clip);
+      if (match?.[1]) {
+        const parts = match[1].split(/[\s,]+/).filter(Boolean);
+        if (parts.length === 4) {
+          const width = box.right - box.left;
+          const height = box.bottom - box.top;
+          const top = parts[0] === "auto" ? 0 : parseLength(parts[0] ?? "0", height);
+          const right = parts[1] === "auto" ? width : parseLength(parts[1] ?? "0", width);
+          const bottom = parts[2] === "auto" ? height : parseLength(parts[2] ?? "0", height);
+          const left = parts[3] === "auto" ? 0 : parseLength(parts[3] ?? "0", width);
+          out = intersect(out, { left: box.left + left, top: box.top + top, right: box.left + right, bottom: box.top + bottom });
+        }
+      }
+    }
+    const clipPath = style.clipPath;
+    if (clipPath && clipPath !== "none") {
+      const width = box.right - box.left;
+      const height = box.bottom - box.top;
+      const inner = clipPath.slice(clipPath.indexOf("(") + 1, clipPath.lastIndexOf(")")).trim();
+      if (clipPath.startsWith("inset(")) {
+        const withoutRound = inner.replace(/\bround\b[\s\S]*$/, "").trim();
+        const raw = withoutRound.split(/\s+/).filter(Boolean);
+        const topRaw = raw[0] ?? "0px";
+        const rightRaw = raw[1] ?? topRaw;
+        const bottomRaw = raw[2] ?? topRaw;
+        const leftRaw = raw[3] ?? rightRaw;
+        const top = parseLength(topRaw, height);
+        const right = parseLength(rightRaw, width);
+        const bottom = parseLength(bottomRaw, height);
+        const left = parseLength(leftRaw, width);
+        out = intersect(out, { left: box.left + left, top: box.top + top, right: box.right - right, bottom: box.bottom - bottom });
+      } else if (clipPath.startsWith("circle(") || clipPath.startsWith("ellipse(")) {
+        const [radiusPart, positionPart] = inner.split(/\bat\b/);
+        const radii = (radiusPart ?? "").trim().split(/\s+/).filter(Boolean);
+        const positions = (positionPart ?? "").trim().split(/\s+/).filter(Boolean);
+        const centreX = box.left + parseLength(positions[0] ?? "50%", width);
+        const centreY = box.top + parseLength(positions[1] ?? positions[0] ?? "50%", height);
+        const radiusX = parseLength(radii[0] ?? "0px", Math.hypot(width, height) / Math.SQRT2);
+        const radiusY = radii.length > 1 ? parseLength(radii[1] ?? "0px", Math.hypot(width, height) / Math.SQRT2) : radiusX;
+        out = intersect(out, {
+          left: centreX - radiusX,
+          top: centreY - radiusY,
+          right: centreX + radiusX,
+          bottom: centreY + radiusY,
+        });
+      } else if (clipPath.startsWith("polygon(")) {
+        const points = inner.split(",").map((point) => point.trim().split(/\s+/).filter(Boolean));
+        let left = Number.POSITIVE_INFINITY;
+        let top = Number.POSITIVE_INFINITY;
+        let right = Number.NEGATIVE_INFINITY;
+        let bottom = Number.NEGATIVE_INFINITY;
+        for (const pair of points) {
+          if (pair.length < 2) continue;
+          const x = box.left + parseLength(pair[0] ?? "0", width);
+          const y = box.top + parseLength(pair[1] ?? "0", height);
+          left = Math.min(left, x);
+          top = Math.min(top, y);
+          right = Math.max(right, x);
+          bottom = Math.max(bottom, y);
+        }
+        if (Number.isFinite(left) && Number.isFinite(top)) out = intersect(out, { left, top, right, bottom });
+      }
+    }
+    return out;
+  };
+
+  const clipsOverflow = (element: Element): { readonly x: boolean; readonly y: boolean } => {
+    const style = styleOf(element);
+    const clips = (value: string): boolean => value === "hidden" || value === "clip" || value === "scroll" || value === "auto";
+    let x = clips(style.overflowX);
+    let y = clips(style.overflowY);
+    if (/\b(paint|layout|strict|content)\b/.test(style.contain)) {
+      x = true;
+      y = true;
+    }
+    return { x, y };
+  };
+
+  const contentBox = (element: Element): Extent => {
+    const rect = element.getBoundingClientRect();
+    const width = element.clientWidth > 0 ? element.clientWidth : rect.width;
+    const height = element.clientHeight > 0 ? element.clientHeight : rect.height;
+    const left = rect.left + element.clientLeft;
+    const top = rect.top + element.clientTop;
+    return { left: left + scrollX, top: top + scrollY, right: left + width + scrollX, bottom: top + height + scrollY };
+  };
+
+  /** Clip an element's own content (text, descendants) by its own overflow and every clip ancestor. */
+  const clipContent = (element: Element, extent: Extent): Extent => {
+    let out = extent;
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const box = extentOf(node.getBoundingClientRect());
+      out = applyClipPath(node, out, box);
+      if (isEmpty(out)) return out;
+      const clip = clipsOverflow(node);
+      if (clip.x || clip.y) {
+        const inner = contentBox(node);
+        out = {
+          left: clip.x ? Math.max(out.left, inner.left) : out.left,
+          right: clip.x ? Math.min(out.right, inner.right) : out.right,
+          top: clip.y ? Math.max(out.top, inner.top) : out.top,
+          bottom: clip.y ? Math.min(out.bottom, inner.bottom) : out.bottom,
+        };
+        if (isEmpty(out)) return out;
+      }
+    }
+    return out;
+  };
+
+  /** Clip an element's own painted box (background/border): own overflow does not clip it. */
+  const paintedExtent = (element: Element, extent: Extent): Extent => {
+    let out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+    if (isEmpty(out)) return out;
+    for (let node: Element | null = element.parentElement; node; node = node.parentElement) {
+      const box = extentOf(node.getBoundingClientRect());
+      out = applyClipPath(node, out, box);
+      if (isEmpty(out)) return out;
+      const clip = clipsOverflow(node);
+      if (clip.x || clip.y) {
+        const inner = contentBox(node);
+        out = {
+          left: clip.x ? Math.max(out.left, inner.left) : out.left,
+          right: clip.x ? Math.min(out.right, inner.right) : out.right,
+          top: clip.y ? Math.max(out.top, inner.top) : out.top,
+          bottom: clip.y ? Math.min(out.bottom, inner.bottom) : out.bottom,
+        };
+        if (isEmpty(out)) return out;
+      }
+    }
+    return out;
+  };
+
+  /* paint order and occlusion -------------------------------------------- */
+  const walkedElements: Element[] = [document.body, ...document.querySelectorAll("body *")];
+  const orderOf = new Map<Element, number>();
+  walkedElements.forEach((element, index) => orderOf.set(element, index));
+
+  const pinnedCache = new Map<Element, boolean>();
+  const isPinned = (element: Element): boolean => {
+    const cached = pinnedCache.get(element);
+    if (cached !== undefined) return cached;
+    const position = styleOf(element).position;
+    const value = position === "fixed" || position === "sticky" || (element.parentElement !== null && isPinned(element.parentElement));
+    pinnedCache.set(element, value);
+    return value;
+  };
+
+  const zIndexCache = new Map<Element, number | null>();
+  const zIndexOf = (element: Element): number | null => {
+    const cached = zIndexCache.get(element);
+    if (cached !== undefined) return cached;
+    const raw = styleOf(element).zIndex;
+    let value: number | null = null;
+    if (raw !== "" && raw !== "auto") {
+      const parsed = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsed)) value = parsed;
+    }
+    zIndexCache.set(element, value);
+    return value;
+  };
+
+  const isPositioned = (element: Element): boolean => {
+    if (styleOf(element).position !== "static") return true;
+    const parent = element.parentElement;
+    if (!parent) return false;
+    const display = styleOf(parent).display;
+    return (display.includes("flex") || display.includes("grid")) && styleOf(element).zIndex !== "auto";
+  };
+
+  const pathToRoot = (element: Element): Element[] => {
+    const path: Element[] = [];
+    for (let node: Element | null = element; node; node = node.parentElement) path.unshift(node);
+    return path;
+  };
+
+  interface Layer {
+    readonly z: number | null;
+    readonly positioned: boolean;
+    readonly order: number;
+  }
+  const layerOf = (branchPath: readonly Element[], branch: Element): Layer => {
+    let positionedNode: Element | null = null;
+    for (const node of branchPath) {
+      const z = zIndexOf(node);
+      if (z !== null) return { z, positioned: true, order: orderOf.get(node) ?? 0 };
+      if (positionedNode === null && isPositioned(node)) positionedNode = node;
+    }
+    const chosen = positionedNode ?? branch;
+    return { z: null, positioned: positionedNode !== null, order: orderOf.get(chosen) ?? 0 };
+  };
+
+  /** Whether `upper` paints above `lower` in the CSS stacking order (conservative). */
+  const paintsAbove = (upper: Element, lower: Element): boolean => {
+    if (upper === lower) return false;
+    if (upper.contains(lower)) return false;
+    if (lower.contains(upper)) return true;
+    const upperPath = pathToRoot(upper);
+    const lowerPath = pathToRoot(lower);
+    let index = 0;
+    while (index < upperPath.length && index < lowerPath.length && upperPath[index] === lowerPath[index]) index += 1;
+    const upperBranch = upperPath[index];
+    const lowerBranch = lowerPath[index];
+    if (!upperBranch || !lowerBranch) return false;
+    const upperLayer = layerOf(upperPath.slice(index), upperBranch);
+    const lowerLayer = layerOf(lowerPath.slice(index), lowerBranch);
+    if (upperLayer.z !== null || lowerLayer.z !== null) {
+      const upperZ = upperLayer.z ?? 0;
+      const lowerZ = lowerLayer.z ?? 0;
+      if (upperZ !== lowerZ) return upperZ > lowerZ;
+    }
+    if (upperLayer.positioned !== lowerLayer.positioned) return upperLayer.positioned;
+    return upperLayer.order > lowerLayer.order;
+  };
+
+  interface Occluder {
+    readonly element: Element;
+    readonly rect: Extent;
+    readonly pinned: boolean;
+  }
+  const occluders: Occluder[] = [];
+  for (const element of walkedElements) {
+    if (element === document.body || element === documentElement) continue;
+    if (hiddenByStyle(element) || effectiveOpacity(element) < 0.999) continue;
+    const style = styleOf(element);
+    if (style.mixBlendMode !== "" && style.mixBlendMode !== "normal") continue;
+    if (style.backgroundClip.includes("text")) continue;
+    const background = readColour(style.backgroundColor);
+    if (background.alpha < 0.999) continue;
+    const box = extentOf(element.getBoundingClientRect());
+    if (isEmpty(box)) continue;
+    const rect = paintedExtent(element, box);
+    if (isEmpty(rect)) continue;
+    occluders.push({ element, rect, pinned: isPinned(element) });
+  }
+
+  const rectCovers = (outer: Extent, inner: Extent, tolerance = 0.5): boolean =>
+    inner.left >= outer.left - tolerance &&
+    inner.right <= outer.right + tolerance &&
+    inner.top >= outer.top - tolerance &&
+    inner.bottom <= outer.bottom + tolerance;
+
+  const occludedBy = (element: Element, rect: Extent, includePinned: boolean): boolean => {
+    for (const occluder of occluders) {
+      if (occluder.element.contains(element)) continue;
+      if (!includePinned && occluder.pinned) continue;
+      if (!rectCovers(occluder.rect, rect)) continue;
+      if (paintsAbove(occluder.element, element)) return true;
+    }
+    return false;
   };
 
   /**
@@ -165,27 +600,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return parts.join(">");
   };
 
-  /** A CSS colour string read through a canvas: the one parser every CSS Color 4 form shares. */
-  const canvas = document.createElement("canvas");
-  canvas.width = 1;
-  canvas.height = 1;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  const toRgba = (value: string): [number, number, number, number] => {
-    if (!context) return [0, 0, 0, 255];
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = value;
-    context.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-    return [red ?? 0, green ?? 0, blue ?? 0, alpha ?? 255];
-  };
-
   /** The text an element paints itself, not what its descendants paint. */
   const ownText = (element: Element): boolean =>
     [...element.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
 
-  const isDecorative = (element: Element): boolean => element.getAttribute("aria-hidden") === "true";
-
-  /** Every line box this element's own text occupies, in document coordinates. */
+  /** Every line box this element's own text actually shows, in document coordinates. */
   const linesOf = (element: Element): LineRow[] => {
     const lines: LineRow[] = [];
     [...element.childNodes].forEach((node, nodeIndex) => {
@@ -195,13 +614,18 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       let lineIndex = 0;
       for (const line of range.getClientRects()) {
         if (line.width > 3 && line.height > 3) {
-          lines.push({
-            x: line.left + scrollX,
-            y: line.top + scrollY,
-            w: line.width,
-            h: line.height,
-            run: `${nodeIndex}:${lineIndex}`,
-          });
+          const raw: Extent = {
+            left: line.left + scrollX,
+            top: line.top + scrollY,
+            right: line.right + scrollX,
+            bottom: line.bottom + scrollY,
+          };
+          const visible = clipContent(element, raw);
+          const width = visible.right - visible.left;
+          const height = visible.bottom - visible.top;
+          if (width > 1 && height > 1) {
+            lines.push({ x: visible.left, y: visible.top, w: width, h: height, run: `${nodeIndex}:${lineIndex}` });
+          }
         }
         lineIndex += 1;
       }
@@ -209,15 +633,14 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return lines;
   };
 
-  const walkedElements: Element[] = [document.body, ...document.querySelectorAll("body *")];
-
   const runs: RunRow[] = [];
+  const runElements: Element[] = [];
   let unmeasuredRuns = 0;
   for (const element of walkedElements) {
     if (isDecorative(element) || !isShown(element) || !ownText(element)) continue;
     const lines = linesOf(element);
     if (lines.length === 0) continue;
-    const style = getComputedStyle(element);
+    const style = styleOf(element);
     // SVG glyphs paint with `fill`, not `color`; a paint server names no single colour.
     const svg = element instanceof SVGElement;
     if (svg && !CSS.supports("color", style.fill)) continue;
@@ -237,8 +660,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     }
     let fixed = false;
     for (let node: Element | null = element; node; node = node.parentElement) {
-      if (getComputedStyle(node).position === "fixed") fixed = true;
+      if (styleOf(node).position === "fixed") fixed = true;
     }
+    const covered = lines.every((line) => occludedBy(element, lineExtent(line), false));
     runs.push({
       selector: labelOf(element),
       key: domKey(element),
@@ -251,19 +675,25 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       fontSize: Number.parseFloat(style.fontSize),
       fontWeight: Number.parseInt(style.fontWeight, 10) || 400,
       fixed,
+      covered,
     });
+    runElements.push(element);
   }
 
   /* overlap ------------------------------------------------------------- */
   // Element boxes overlap constantly and mean nothing: a card's box covers its own
-  // children. Glyph rectangles are what a reader sees collide.
+  // children. Glyph rectangles are what a reader sees collide. An opaque element that
+  // paints above the lower run hides its glyphs in the shared rectangle, so that is
+  // occlusion, not one text printed over another.
   const overlaps: OverlapRow[] = [];
   const seen = new Set<string>();
   for (let first = 0; first < runs.length; first += 1) {
     for (let second = first + 1; second < runs.length; second += 1) {
       const a = runs[first];
       const b = runs[second];
-      if (!a || !b) continue;
+      const elementA = runElements[first];
+      const elementB = runElements[second];
+      if (!a || !b || !elementA || !elementB) continue;
       // Element identity, not its label: two classless spans share the label and are still
       // two different runs of text, and an element's own lines never collide with itself.
       if (a.key === b.key) continue;
@@ -274,6 +704,19 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           const overlapH = Math.min(lineA.y + lineA.h, lineB.y + lineB.h) - Math.max(lineA.y, lineB.y);
           // Two pixels in both directions: a sub-pixel touch is antialiasing, not a print.
           if (overlapW <= 2 || overlapH <= 2) continue;
+          const shared: Extent = {
+            left: Math.max(lineA.x, lineB.x),
+            top: Math.max(lineA.y, lineB.y),
+            right: Math.min(lineA.x + lineA.w, lineB.x + lineB.w),
+            bottom: Math.min(lineA.y + lineA.h, lineB.y + lineB.h),
+          };
+          const lower = paintsAbove(elementA, elementB) ? elementB : elementA;
+          const hidden = occluders.some((occluder) => {
+            if (occluder.element.contains(lower)) return false;
+            if (!rectCovers(occluder.rect, shared, 0.75)) return false;
+            return paintsAbove(occluder.element, lower);
+          });
+          if (hidden) continue;
           const key = `${a.key}|${b.key}|${Math.round(overlapW)}x${Math.round(overlapH)}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -300,9 +743,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   /** Inline-level, with the block that carries it saying something around it. A control in
    *  a row of controls shares no text with its neighbours and is not in a sentence. */
   const isInSentence = (element: Element): boolean => {
-    if (!INLINE_LEVEL.has(getComputedStyle(element).display)) return false;
+    if (!INLINE_LEVEL.has(styleOf(element).display)) return false;
     let container = element.parentElement;
-    while (container && INLINE_LEVEL.has(getComputedStyle(container).display)) container = container.parentElement;
+    while (container && INLINE_LEVEL.has(styleOf(container).display)) container = container.parentElement;
     if (!container) return false;
     return [...container.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
   };
@@ -337,7 +780,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (style.content === "none" || style.position !== "absolute") continue;
       if (Number.parseFloat(style.top) !== 0 || Number.parseFloat(style.left) !== 0) continue;
       let ancestor = element.parentElement;
-      while (ancestor && getComputedStyle(ancestor).position === "static") ancestor = ancestor.parentElement;
+      while (ancestor && styleOf(ancestor).position === "static") ancestor = ancestor.parentElement;
       if (!ancestor) continue;
       stretched = true;
       const ancestorBox = ancestor.getBoundingClientRect();
@@ -396,7 +839,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const firstInkTop = (element: Element, top: number): number | null => {
     let least = Number.POSITIVE_INFINITY;
     const consider = (node: Element): void => {
-      const style = getComputedStyle(node);
+      const style = styleOf(node);
       if (style.userSelect === "none" || style.pointerEvents === "none") return;
       for (const line of linesOf(node)) least = Math.min(least, line.y);
       if (/^(IMG|SVG|VIDEO|CANVAS|PICTURE)$/.test(node.tagName)) {
@@ -430,7 +873,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (group.length < 2) continue;
       const framed: { element: Element; ink: number; box: DOMRect }[] = [];
       for (const child of group) {
-        const style = getComputedStyle(child);
+        const style = styleOf(child);
         if (Number.parseFloat(style.paddingTop) < 8 || Number.parseFloat(style.paddingLeft) < 8) continue;
         const box = child.getBoundingClientRect();
         if (box.width < 120 || box.height < 60) continue;
@@ -481,7 +924,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   // than one that crops a line of text, and a finding nobody trusts is worse than none.
   const clipped: ClippedRow[] = [];
   for (const element of walkedElements) {
-    const style = getComputedStyle(element);
+    const style = styleOf(element);
     if (style.overflowX !== "hidden" && style.overflowX !== "clip") continue;
     if (!isShown(element) || isDecorative(element)) continue;
     if (style.textOverflow === "ellipsis") continue;
@@ -490,29 +933,121 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   }
 
   /* declared colours ----------------------------------------------------- */
-  // Only when a tokens file is configured: the palette the page declares, as the
-  // browser resolved it, so a colour outside the tokens can be named exactly.
-  const colours: string[] = [];
+  // Only when a tokens file is configured: the palette the page paints, as the browser
+  // resolved it, so a colour outside the tokens can be named exactly. Hidden and
+  // aria-hidden layers, clipped text, and a control border the browser itself drew are
+  // not the page's declared palette.
+  const colours: PaintedColour[] = [];
   if (settings.colours) {
+    interface ControlDefault {
+      readonly color: string;
+      readonly backgroundColor: string;
+      readonly borderColors: readonly [string, string, string, string];
+      readonly borderWidths: readonly [number, number, number, number];
+      readonly borderStyles: readonly [string, string, string, string];
+    }
+    const defaultCache = new Map<string, ControlDefault | null>();
+    let probeFrame: HTMLIFrameElement | null = null;
+    let probeDocument: Document | null = null;
+    let probeWindow: Window | null = null;
+    const controlDefaults = (element: Element): ControlDefault | null => {
+      const tag = element.tagName;
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && tag !== "BUTTON") return null;
+      const type = tag === "INPUT" ? (element.getAttribute("type") ?? "text").toLowerCase() : "";
+      const key = `${tag}:${type}`;
+      if (defaultCache.has(key)) return defaultCache.get(key) ?? null;
+      if (!probeDocument) {
+        probeFrame = document.createElement("iframe");
+        probeFrame.setAttribute("aria-hidden", "true");
+        probeFrame.style.cssText = "position:absolute;left:-99999px;top:0;width:1px;height:1px;border:0;visibility:hidden";
+        documentElement.append(probeFrame);
+        probeDocument = probeFrame.contentDocument;
+        probeWindow = probeFrame.contentWindow;
+        if (probeDocument) {
+          probeDocument.open();
+          probeDocument.write("<!doctype html><html><body></body></html>");
+          probeDocument.close();
+        }
+      }
+      if (!probeDocument || !probeWindow) {
+        defaultCache.set(key, null);
+        return null;
+      }
+      const probe = probeDocument.createElement(tag);
+      if (tag === "INPUT" && type !== "") probe.setAttribute("type", type);
+      probeDocument.body.append(probe);
+      const style = probeWindow.getComputedStyle(probe);
+      const value: ControlDefault = {
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        borderColors: [style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor],
+        borderWidths: [
+          Number.parseFloat(style.borderTopWidth) || 0,
+          Number.parseFloat(style.borderRightWidth) || 0,
+          Number.parseFloat(style.borderBottomWidth) || 0,
+          Number.parseFloat(style.borderLeftWidth) || 0,
+        ],
+        borderStyles: [style.borderTopStyle, style.borderRightStyle, style.borderBottomStyle, style.borderLeftStyle],
+      };
+      probe.remove();
+      defaultCache.set(key, value);
+      return value;
+    };
+    const sameColour = (first: string, second: string): boolean => {
+      const a = toRgba(first);
+      const b = toRgba(second);
+      return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+    };
+    const borderIsBrowserDefault = (
+      element: Element,
+      side: "Top" | "Right" | "Bottom" | "Left",
+      style: CSSStyleDeclaration,
+      index: number,
+    ): boolean => {
+      const defaults = controlDefaults(element);
+      if (!defaults) return false;
+      const width = Number.parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) || 0;
+      const borderStyle = style.getPropertyValue(`border-${side.toLowerCase()}-style`);
+      const color = style.getPropertyValue(`border-${side.toLowerCase()}-color`);
+      return (
+        Math.abs((defaults.borderWidths[index] ?? 0) - width) < 0.01 &&
+        (defaults.borderStyles[index] ?? "") === borderStyle &&
+        sameColour(defaults.borderColors[index] ?? "transparent", color)
+      );
+    };
     const seen = new Set<string>();
     const keep = (value: string): void => {
-      const [red, green, blue, alpha] = toRgba(value);
-      if (alpha === 0) return;
-      const hex = `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-      if (seen.has(hex)) return;
-      seen.add(hex);
-      colours.push(hex);
+      const colour = readColour(value);
+      if (colour.alpha <= 0) return;
+      const hex = hexOf(colour);
+      const key = `${hex}@${colour.alpha}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      colours.push({ hex, alpha: colour.alpha });
     };
     for (const element of walkedElements) {
       if (isDecorative(element) || !isShown(element)) continue;
-      const style = getComputedStyle(element);
-      keep(style.color);
-      keep(style.backgroundColor);
-      keep(style.borderTopColor);
-      keep(style.borderRightColor);
-      keep(style.borderBottomColor);
-      keep(style.borderLeftColor);
+      const box = extentOf(element.getBoundingClientRect());
+      if (isEmpty(paintedExtent(element, box))) continue;
+      const style = styleOf(element);
+      const defaults = controlDefaults(element);
+      if (!defaults || !sameColour(defaults.color, style.color)) keep(style.color);
+      if (!defaults || !sameColour(defaults.backgroundColor, style.backgroundColor)) keep(style.backgroundColor);
+      const sides = [
+        { side: "Top", index: 0 },
+        { side: "Right", index: 1 },
+        { side: "Bottom", index: 2 },
+        { side: "Left", index: 3 },
+      ] as const;
+      for (const { side, index } of sides) {
+        const width = Number.parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) || 0;
+        const borderStyle = style.getPropertyValue(`border-${side.toLowerCase()}-style`);
+        if (width <= 0 || borderStyle === "none" || borderStyle === "hidden") continue;
+        if (borderIsBrowserDefault(element, side, style, index)) continue;
+        keep(style.getPropertyValue(`border-${side.toLowerCase()}-color`));
+      }
     }
+    if (probeFrame) (probeFrame as HTMLIFrameElement).remove();
   }
 
   /* links and anchors ----------------------------------------------------- */
