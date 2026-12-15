@@ -632,9 +632,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
   /* declared colours ----------------------------------------------------- */
   // Only when a tokens file is configured: the palette the page paints, as the browser
-  // resolved it, so a colour outside the tokens can be named exactly. Hidden, aria-hidden
-  // and visually-hidden subtrees are not painted text, and an unpainted border is not a
-  // colour the page paints.
+  // resolved it, so a colour outside the tokens can be named exactly. Hidden and
+  // visually-hidden subtrees are not paint, an element's own aria-hidden skips it, and an
+  // unpainted border is not a colour the page paints.
   const colours: PaintedColour[] = [];
   if (settings.colours) {
     const seen = new Set<string>();
@@ -648,7 +648,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       colours.push({ hex, alpha: colour.alpha });
     };
     for (const element of walkedElements) {
-      if (isDecorative(element) || !isShown(element)) continue;
+      if (element.getAttribute("aria-hidden") === "true" || !isShown(element)) continue;
       const style = styleOf(element);
       keep(style.color);
       keep(style.backgroundColor);

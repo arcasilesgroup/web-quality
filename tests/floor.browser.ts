@@ -437,12 +437,12 @@ describe("colours the page paints truthfully", () => {
   <p class="hair">Hairline border and ink</p>
   <p class="wash">Wash ground</p>
   <p class="mix">Mixed ink</p>
-  <div aria-hidden="true"><span style="color: #abcdef">Decorative duplicate</span><input name="website" aria-label="Website"></div>
+  <div aria-hidden="true"><span style="color: #272727">Decorative duplicate</span></div>
   <!--DRIFT-->
 </body>
 </html>`;
 
-  test("translucent derivations of tokens and aria-hidden descendants are not reported", async () => {
+  test("translucent derivations of tokens are not reported", async () => {
     writeFileSync(join(root, "translucent-tokens.html"), PAGE);
     const result = await runFloor({
       targets: [target("translucent-tokens.html")],
@@ -457,6 +457,22 @@ describe("colours the page paints truthfully", () => {
     writeFileSync(join(root, "translucent-drift.html"), PAGE.replace("<!--DRIFT-->", '<p style="color: #123456">Drift</p>'));
     const result = await runFloor({
       targets: [target("translucent-drift.html")],
+      widths: [390],
+      checks: ["tokens"],
+      tokens: ["#ffffff", "#272727", "#f5f5f5"],
+    });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 60_000);
+
+  test("a colour painted inside an aria-hidden layer is still named", async () => {
+    writeFileSync(
+      join(root, "aria-hidden-decor.html"),
+      PAGE.replace("<!--DRIFT-->", '<div aria-hidden="true"><span style="background: #123456">Decor</span></div>'),
+    );
+    const result = await runFloor({
+      targets: [target("aria-hidden-decor.html")],
       widths: [390],
       checks: ["tokens"],
       tokens: ["#ffffff", "#272727", "#f5f5f5"],
@@ -599,6 +615,95 @@ describe("cold and warm browsers measure the same page the same way", () => {
       server.stop(true);
     }
   }, 180_000);
+
+  test("a late lazy image shifts after the load's layout shift was already read", async () => {
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(
+            `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  img { display: block; max-width: 100%; height: auto; }
+</style>
+</head>
+<body>
+  <img loading="lazy" src="/slow.svg" alt="hero">
+  <p>Readable text that moves when the image arrives.</p>
+</body>
+</html>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url.pathname === "/slow.svg") {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="500"><rect width="600" height="500" fill="#111111"/></svg>',
+            { headers: { "content-type": "image/svg+xml" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      const result = await runFloor({
+        targets: [{ label: "/late-image", url: `${base}/page` }],
+        widths: [390],
+        checks: ["vitals"],
+      });
+      expect(result.findings).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
+  }, 120_000);
+
+  test("background art is waited for once before sampling, not on every settle", async () => {
+    let backgroundRequests = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/page") {
+          return new Response(
+            `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .art { display: none; background-image: url(/bg.svg); }
+</style>
+</head>
+<body><p>Readable text on white paper.</p><div class="art"></div></body>
+</html>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        }
+        if (url.pathname === "/bg.svg") {
+          backgroundRequests += 1;
+          return new Response("missing", { status: 404 });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
+    try {
+      await runFloor({
+        targets: [{ label: "/background", url: `${base}/page` }],
+        widths: [390],
+        checks: ["contrast"],
+      });
+      expect(backgroundRequests).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  }, 120_000);
 });
 
 describe("the targets WCAG 2.5.8 exempts", () => {

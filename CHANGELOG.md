@@ -15,9 +15,12 @@ failures still fire.
   still reported. Border colours are collected only when the border is painted.
 - **Unambiguously non-painted text is not collected.** Descendants of `aria-hidden="true"`,
   `display: none`, `visibility: hidden`, effective `opacity: 0`, and the standard visually-hidden
-  sr-only pattern (a 1px box that clips its own content) no longer contribute text runs or
-  painted colours. This removes the duplicate-label overlap and contrast findings caused by an
-  `aria-hidden` layer over accessible controls.
+  sr-only pattern (a 1px box that clips its own content) no longer contribute text runs to
+  overlap, contrast or alignment; `display: none`, `visibility: hidden`, effective `opacity: 0`
+  and the visually-hidden pattern also stop contributing painted colours. An `aria-hidden` layer
+  still contributes the colours it paints, so palette drift on decorative layers is reported.
+  This removes the duplicate-label overlap and contrast findings caused by an `aria-hidden`
+  layer over accessible controls.
 - **Contrast measurements are deterministic cold and warm.** The pass waits for fonts, images
   (including lazy images made eager after the walk), finite animations and a stable layout before
   colour collection and before contrast sampling, and waits for a presented frame after every

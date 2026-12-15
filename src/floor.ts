@@ -35,6 +35,8 @@ const DEVICE_SCALE = 2;
 /** WCAG 1.4.12: a reader may apply their own spacing; the page has to survive it. */
 const TEXT_SPACING =
   "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }";
+/** How long the page gets to settle before the load's layout shift is read. */
+const SETTLE_MS = 250;
 /** How long the layout fingerprint may take to stop moving before a page is sampled anyway. */
 const SETTLE_ATTEMPTS = 30;
 
@@ -100,84 +102,91 @@ async function open(browser: Browser, target: FloorTarget, width: number, storag
   return page;
 }
 
+/** Wait for fonts and a short beat before the load's layout shift is read. */
+async function settleBeforeVitals(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts?.ready.then(() => undefined)).catch(() => undefined);
+  await page.waitForTimeout(SETTLE_MS);
+}
+
 /**
- * Wait until fonts, images, finite animations and the layout itself have stopped moving.
- * After the walk every lazy image is made eager, so a below-the-fold image that was not
- * triggered yet still loads before its geometry is read.
+ * Wait until fonts, finite animations and the layout itself have stopped moving.
+ * Only the pre-collect pass reads the network: after the walk every lazy image is made
+ * eager and images, background art and an idle connection are waited for once, so a
+ * below-the-fold image that was not triggered yet still loads before its geometry is read.
  */
-async function settle(page: Page, forceImages = false): Promise<void> {
-  await page.evaluate(async ([attempts, force]) => {
+async function settle(page: Page, beforeCollect = false): Promise<void> {
+  await page.evaluate(async ([attempts, collect]) => {
     if (document.fonts && typeof document.fonts.ready?.then === "function") {
       await document.fonts.ready.catch(() => undefined);
     }
-    if (force) {
+    if (collect) {
       for (const image of document.images) {
         if (image.loading === "lazy" && !image.complete) image.loading = "eager";
       }
-    }
-    const waitImage = (image: HTMLImageElement): Promise<void> =>
-      new Promise((resolve) => {
-        // A lazy image far below the fold has not started loading and never fires a load
-        // event until the walk scrolls to it; waiting on it here would hang the page.
-        if (image.loading === "lazy" && !image.complete && image.currentSrc === "") {
-          resolve();
-          return;
-        }
-        const done = (): void => {
-          if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
-          else resolve();
-        };
-        if (image.complete) {
-          done();
-          return;
-        }
-        const timer = setTimeout(() => resolve(), 10_000);
-        const finish = (): void => {
-          clearTimeout(timer);
-          done();
-        };
-        image.addEventListener("load", finish, { once: true });
-        image.addEventListener("error", () => {
-          clearTimeout(timer);
-          resolve();
-        }, { once: true });
-      });
-    await Promise.all([...document.images].map(waitImage));
+      const waitImage = (image: HTMLImageElement): Promise<void> =>
+        new Promise((resolve) => {
+          // A lazy image far below the fold has not started loading and never fires a load
+          // event until the walk scrolls to it; waiting on it here would hang the page.
+          if (image.loading === "lazy" && !image.complete && image.currentSrc === "") {
+            resolve();
+            return;
+          }
+          const done = (): void => {
+            if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
+            else resolve();
+          };
+          if (image.complete) {
+            done();
+            return;
+          }
+          const timer = setTimeout(() => resolve(), 10_000);
+          const finish = (): void => {
+            clearTimeout(timer);
+            done();
+          };
+          image.addEventListener("load", finish, { once: true });
+          image.addEventListener("error", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+      await Promise.all([...document.images].map(waitImage));
 
-    const backgroundUrls = new Set<string>();
-    const all = document.body ? [document.body, ...document.querySelectorAll("body *")] : [];
-    for (const element of all) {
-      const background = getComputedStyle(element).backgroundImage;
-      if (!background || background === "none") continue;
-      for (const match of background.matchAll(/url\((["']?)(.*?)\1\)/g)) {
-        const url = match[2];
-        if (url && !url.startsWith("data:")) backgroundUrls.add(url);
+      const backgroundUrls = new Set<string>();
+      const all = document.body ? [document.body, ...document.querySelectorAll("body *")] : [];
+      for (const element of all) {
+        const background = getComputedStyle(element).backgroundImage;
+        if (!background || background === "none") continue;
+        for (const match of background.matchAll(/url\((["']?)(.*?)\1\)/g)) {
+          const url = match[2];
+          if (url && !url.startsWith("data:")) backgroundUrls.add(url);
+        }
       }
+      await Promise.all(
+        [...backgroundUrls].map(
+          (url) =>
+            new Promise<void>((resolve) => {
+              const image = new Image();
+              const done = (): void => {
+                if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
+                else resolve();
+              };
+              const timer = setTimeout(() => resolve(), 10_000);
+              const finish = (): void => {
+                clearTimeout(timer);
+                done();
+              };
+              image.addEventListener("load", finish, { once: true });
+              image.addEventListener("error", () => {
+                clearTimeout(timer);
+                resolve();
+              }, { once: true });
+              image.src = url;
+              if (image.complete) finish();
+            }),
+        ),
+      );
     }
-    await Promise.all(
-      [...backgroundUrls].map(
-        (url) =>
-          new Promise<void>((resolve) => {
-            const image = new Image();
-            const done = (): void => {
-              if (typeof image.decode === "function") image.decode().then(() => resolve(), () => resolve());
-              else resolve();
-            };
-            const timer = setTimeout(() => resolve(), 10_000);
-            const finish = (): void => {
-              clearTimeout(timer);
-              done();
-            };
-            image.addEventListener("load", finish, { once: true });
-            image.addEventListener("error", () => {
-              clearTimeout(timer);
-              resolve();
-            }, { once: true });
-            image.src = url;
-            if (image.complete) finish();
-          }),
-      ),
-    );
 
     // Finite entrance animations and transitions are part of layout settling; infinite
     // ambient loops are not waited for, and a long one cannot hold the whole run.
@@ -233,8 +242,8 @@ async function settle(page: Page, forceImages = false): Promise<void> {
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-  }, [SETTLE_ATTEMPTS, forceImages] as const).catch(() => undefined);
-  await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
+  }, [SETTLE_ATTEMPTS, beforeCollect] as const).catch(() => undefined);
+  if (beforeCollect) await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
   await waitForPaint(page);
 }
 
@@ -361,7 +370,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
   const page = await open(browser, target, width, settings.storageState);
   const where = { page: target.label, width };
   try {
-    await settle(page);
+    await settleBeforeVitals(page);
     const vitals = await readVitals(page);
     await walk(page);
     // Reveals, lazy images and late fonts all settle before anything is sampled or coloured.
@@ -407,7 +416,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
   const page = await open(browser, target, REFLOW_WIDTH, settings.storageState);
   const where = { page: target.label, width: REFLOW_WIDTH };
   try {
-    await settle(page);
+    await settleBeforeVitals(page);
     const vitals = await readVitals(page);
     await walk(page);
     await settle(page, true);
