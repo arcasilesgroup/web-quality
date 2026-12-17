@@ -60,7 +60,8 @@ npx web-quality --dir dist
 that is not there is an error (exit 2), never a silent pass. `--base` on its own measures `/`, the
 root of the origin, unless `--routes` names the pages. `--dir` serves the folder from a loopback
 server on a free port for the run, so absolute asset paths, ES modules and `fetch` resolve as they
-do on the deployed site; the server stops when the run ends.
+do on the deployed site; the server stops when the run ends. Each page is named by its route: an
+`index.html` is `/` at the root or `/<folder>/` below it, any other file its own path.
 
 ## What it measures
 
