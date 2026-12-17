@@ -7,15 +7,15 @@
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "./args.ts";
 import { readFloorConfig } from "./config.ts";
 import { runFloor } from "./floor.ts";
+import { serveFolder } from "./static-server.ts";
 import { readTokenColours } from "./tokens.ts";
-import { type FloorTarget, type Finding, type PageReport, type PassName, type TextAnchor, type Truncation } from "./types.ts";
+import { type FloorResult, type FloorTarget, type Finding, type PageReport, type PassName, type TextAnchor, type Truncation } from "./types.ts";
 
-/** Every `.html` below a folder, as file URLs, labelled by the path a reader recognises. */
-function pagesIn(directory: string): FloorTarget[] {
+/** Every `.html` below a folder, labelled by the path a reader recognises. */
+function pagesIn(directory: string): string[] {
   const root = resolve(directory);
   const walk = (current: string): string[] => {
     const entries = readdirSync(current, { withFileTypes: true });
@@ -32,10 +32,12 @@ function pagesIn(directory: string): FloorTarget[] {
     throw new UsageError(`--dir ${directory} is not a folder`);
   }
   if (files.length === 0) throw new UsageError(`--dir ${directory} holds no .html file`);
-  return files.sort().map((file) => ({
-    label: relative(root, file).split("\\").join("/"),
-    url: pathToFileURL(file).href,
-  }));
+  return files.sort().map((file) => relative(root, file).split("\\").join("/"));
+}
+
+/** A page's URL on the local server: each path segment encoded, so every name survives. */
+function servedUrl(origin: string, label: string): string {
+  return `${origin}/${label.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 function isWarning(finding: Finding): boolean {
@@ -208,16 +210,27 @@ async function main(): Promise<number> {
   }
   validateArgs(cli);
   const baseline = cli.baseline === null ? null : { file: cli.baseline, pages: readBaseline(cli.baseline) };
-  const targets = cli.dir === null ? routesOf(cli) : pagesIn(cli.dir);
-  const result = await runFloor({
-    targets,
+  const options = {
     widths: cli.widths,
     checks: cli.checks,
     contrastLevel: cli.level,
     tokens: cli.tokens === null ? null : readTokenColours(cli.tokens),
     storageState,
-    onPage: (report) => printPage(report, cli.quiet),
-  });
+    onPage: (report: PageReport) => printPage(report, cli.quiet),
+  };
+  let result: FloorResult;
+  if (cli.dir === null) {
+    result = await runFloor({ ...options, targets: routesOf(cli) });
+  } else {
+    const pages = pagesIn(cli.dir);
+    const server = await serveFolder(cli.dir);
+    try {
+      const targets: FloorTarget[] = pages.map((label) => ({ label, url: servedUrl(server.url, label) }));
+      result = await runFloor({ ...options, targets });
+    } finally {
+      await server.close();
+    }
+  }
 
   const comparison = baseline === null ? null : compareAnchors(baseline.pages, result.pages, baseline.file);
   const compared = comparison?.findings ?? [];

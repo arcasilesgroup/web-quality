@@ -52,13 +52,15 @@ npx web-quality measure http://127.0.0.1:4399/
 # a running build, one route per page (serve the BUILD, not a dev server)
 npx web-quality --base http://127.0.0.1:4399 --routes / /about /pricing
 
-# a folder of built HTML, opened as files
+# a folder of built HTML, served over local HTTP
 npx web-quality --dir dist
 ```
 
 `measure <url>` is exactly `--base <url> --routes <url>`: the page at that URL and no other. A page
 that is not there is an error (exit 2), never a silent pass. `--base` on its own measures `/`, the
-root of the origin, unless `--routes` names the pages.
+root of the origin, unless `--routes` names the pages. `--dir` serves the folder from a loopback
+server on a free port for the run, so absolute asset paths, ES modules and `fetch` resolve as they
+do on the deployed site; the server stops when the run ends.
 
 ## What it measures
 
@@ -102,7 +104,7 @@ comparison in silence.
 
 | Flag | What it does |
 |---|---|
-| `--dir <folder>` | measure every `.html` file below this folder |
+| `--dir <folder>` | measure every `.html` file below this folder, served over a temporary local HTTP server |
 | `--base <url>` | measure routes of a running server |
 | `--routes <path…>` | routes to measure with `--base` (default: `/`) |
 | `--widths <px…>` | viewport widths (default: `320 390 820 1440`) |

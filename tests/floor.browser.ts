@@ -14,7 +14,7 @@
 // machine that has none. `bun run test:browser` runs it, and CI runs that.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1004,6 +1004,54 @@ describe("the command line", () => {
     }
   }, 180_000);
 
+  test("--dir serves a built SPA: absolute assets, ES modules and fetch reach the page", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-spa-"));
+    try {
+      mkdirSync(join(one, "assets"), { recursive: true });
+      writeFileSync(join(one, "data.json"), JSON.stringify({ headline: "Fetched headline" }));
+      writeFileSync(
+        join(one, "assets", "app.css"),
+        "body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }\n.lead { color: #a8a8a8; }\n",
+      );
+      writeFileSync(
+        join(one, "assets", "app.js"),
+        `const response = await fetch("/data.json");
+const data = await response.json();
+const main = document.querySelector("main");
+const title = document.createElement("h1");
+title.textContent = data.headline;
+main.append(title);
+main.insertAdjacentHTML("beforeend", '<p class="lead">Module content</p><a href="/missing.html">Gone</a>');
+`,
+      );
+      writeFileSync(
+        join(one, "index.html"),
+        `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Built SPA</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body><main id="top"><p>Loading</p></main><script type="module" src="/assets/app.js"></script></body>
+</html>`,
+      );
+      const report = join(one, "report.json");
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "contrast", "--widths", "390", "--json", report);
+      expect(run.status, run.stderr).toBe(1);
+      expect(run.stdout).toContain('"Module content"');
+      expect(run.stdout).toContain('links to "/missing.html", which answered HTTP 404');
+      const written = JSON.parse(readFileSync(report, "utf8")) as {
+        pages: { measurements: { anchors: { key: string }[] } }[];
+      };
+      const anchors = written.pages.flatMap((page) => page.measurements.anchors.map((anchor) => anchor.key));
+      expect(anchors.some((key) => key.includes("Fetched headline"))).toBe(true);
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   test("--tokens reads a DTCG file and reports a colour it does not define", () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-tokens-"));
     try {
@@ -1639,8 +1687,8 @@ describe("the built command, on Node", () => {
       });
       const printed = result.stdout ?? "";
       expect(printed.length).toBeGreaterThan(512 * 1024);
-      expect(printed.trimEnd().endsWith('missing-7999.html", which is not a file on disk')).toBe(true);
-      expect((printed.match(/is not a file on disk/g) ?? [])).toHaveLength(8000);
+      expect(printed.trimEnd().endsWith('missing-7999.html", which answered HTTP 404')).toBe(true);
+      expect((printed.match(/which answered HTTP 404/g) ?? [])).toHaveLength(8000);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("8000 problem(s) across 1 page measurement(s)");
     } finally {
