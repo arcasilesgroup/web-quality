@@ -1,3 +1,18 @@
+# 1.0.2
+
+Released 2026-12-17. One accuracy fix for the alignment pass.
+
+## Fixed
+
+- **A single-glyph figure counts as ink for alignment.** The alignment pass located the first
+  line a card paints from text nodes of two characters or more, so a stat card whose figure is
+  one glyph ("7" years beside "120" projects) was measured from the label under its figure and
+  reported as starting lower than its neighbours. Any text node with a visible character now
+  counts when locating the first line a container paints for alignment, and as part of the
+  lines of an element that is already measured; empty and whitespace-only nodes still do not.
+  An element whose own text is a single glyph is still not measured as its own run by the
+  contrast and overlap passes. A card that really is inset is still reported.
+
 # 1.0.1
 
 Accuracy for the three false-positive classes that turned a clean site red, kept deliberately

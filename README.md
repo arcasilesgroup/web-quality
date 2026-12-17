@@ -195,6 +195,10 @@ the image ships is never used.
   elements such as `hr`/`fieldset` are collected like any other painted colour and not suppressed as
   page palette drift unless the element is hidden by the rules above. An authored colour equal to
   a UA default is indistinguishable from it.
+- **An element whose own text is a single glyph is not measured as its own run.** A text node
+  holding one visible character still counts as ink for `alignment` (the first line a container
+  paints, and the lines of an element that is already a run), but an element whose own text is
+  only that glyph is not collected as a run, so `contrast` and `overlap` do not measure it.
 
 ## Development
 
