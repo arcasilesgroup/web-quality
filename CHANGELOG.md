@@ -1,3 +1,19 @@
+# 1.1.0
+
+Released 2026-12-17. `--dir` measures a built folder as a served site.
+
+## Changed
+
+- **`--dir` serves the folder over loopback HTTP instead of opening `file://` URLs.** A `--dir`
+  run starts a temporary HTTP server on `127.0.0.1` at an ephemeral port and stops it when the run
+  ends, so absolute asset paths, ES modules and `fetch` resolve as they do on a deployed site and
+  a built SPA measures as its rendered page instead of an empty shell. The server serves only
+  files under the named folder and refuses paths that escape it. A broken link under `--dir` now
+  reads "answered HTTP 404" rather than "not a file on disk".
+- **`index.html` pages are named by their route.** An `index.html` is labelled `/` at the root or
+  `/<folder>/` below it, and any other page keeps its path, so a client router sees its canonical
+  route; the page keys in `--json` and `--baseline` change accordingly.
+
 # 1.0.2
 
 Released 2026-12-17. One accuracy fix for the alignment pass.

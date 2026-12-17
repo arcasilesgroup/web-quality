@@ -33,7 +33,7 @@ What the page is measured against: WCAG 2.2 AA for contrast, targets and reflow;
 for the rules markup can decide; zero cumulative layout shift for the load.
 
 Options
-  --dir <folder>       measure every .html file below this folder
+  --dir <folder>       measure every .html file below this folder, served over local HTTP
   --base <url>         measure routes of a running server (serve the BUILD, not a dev server)
   --routes <path…>     routes to measure with --base (default: /)
   --widths <px…>       viewport widths (default: ${DEFAULT_WIDTHS.join(" ")})
