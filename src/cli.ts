@@ -35,9 +35,17 @@ function pagesIn(directory: string): string[] {
   return files.sort().map((file) => relative(root, file).split("\\").join("/"));
 }
 
+/** A page's label: an index.html stands for its directory's route, anything else its path. */
+function pageLabel(file: string): string {
+  if (file === "index.html") return "/";
+  if (file.endsWith("/index.html")) return `/${file.slice(0, -"index.html".length)}`;
+  return file;
+}
+
 /** A page's URL on the local server: each path segment encoded, so every name survives. */
 function servedUrl(origin: string, label: string): string {
-  return `${origin}/${label.split("/").map(encodeURIComponent).join("/")}`;
+  const encoded = label.split("/").map(encodeURIComponent).join("/");
+  return `${origin}/${encoded.startsWith("/") ? encoded.slice(1) : encoded}`;
 }
 
 function isWarning(finding: Finding): boolean {
@@ -222,10 +230,13 @@ async function main(): Promise<number> {
   if (cli.dir === null) {
     result = await runFloor({ ...options, targets: routesOf(cli) });
   } else {
-    const pages = pagesIn(cli.dir);
+    const files = pagesIn(cli.dir);
     const server = await serveFolder(cli.dir);
     try {
-      const targets: FloorTarget[] = pages.map((label) => ({ label, url: servedUrl(server.url, label) }));
+      const targets: FloorTarget[] = files.map((file) => {
+        const label = pageLabel(file);
+        return { label, url: servedUrl(server.url, label) };
+      });
       result = await runFloor({ ...options, targets });
     } finally {
       await server.close();

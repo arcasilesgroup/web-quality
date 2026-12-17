@@ -1015,13 +1015,15 @@ describe("the command line", () => {
       );
       writeFileSync(
         join(one, "assets", "app.js"),
-        `const response = await fetch("/data.json");
-const data = await response.json();
-const main = document.querySelector("main");
-const title = document.createElement("h1");
-title.textContent = data.headline;
-main.append(title);
-main.insertAdjacentHTML("beforeend", '<p class="lead">Module content</p><a href="/missing.html">Gone</a>');
+        `if (window.location.pathname === "/") {
+  const response = await fetch("/data.json");
+  const data = await response.json();
+  const main = document.querySelector("main");
+  const title = document.createElement("h1");
+  title.textContent = data.headline;
+  main.append(title);
+  main.insertAdjacentHTML("beforeend", '<p class="lead">Module content</p><a href="/missing.html">Gone</a>');
+}
 `,
       );
       writeFileSync(
@@ -1043,10 +1045,31 @@ main.insertAdjacentHTML("beforeend", '<p class="lead">Module content</p><a href=
       expect(run.stdout).toContain('"Module content"');
       expect(run.stdout).toContain('links to "/missing.html", which answered HTTP 404');
       const written = JSON.parse(readFileSync(report, "utf8")) as {
-        pages: { measurements: { anchors: { key: string }[] } }[];
+        pages: { page: string; measurements: { anchors: { key: string }[] } }[];
       };
+      expect(written.pages.map((page) => page.page)).toEqual(["/"]);
       const anchors = written.pages.flatMap((page) => page.measurements.anchors.map((anchor) => anchor.key));
       expect(anchors.some((key) => key.includes("Fetched headline"))).toBe(true);
+    } finally {
+      rmSync(one, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test("--dir labels an index.html by its directory route and other pages by their path", () => {
+    const one = mkdtempSync(join(tmpdir(), "web-floor-routes-"));
+    try {
+      mkdirSync(join(one, "docs"), { recursive: true });
+      writeFileSync(join(one, "index.html"), soundPage());
+      writeFileSync(join(one, "docs", "index.html"), soundPage());
+      writeFileSync(join(one, "about.html"), soundPage());
+      const report = join(one, "report.json");
+      const run = cliIn(one, "--dir", ".", "--checks", "links", "--widths", "390", "--json", report);
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout).toContain("ok   about.html @390px");
+      expect(run.stdout).toContain("ok   /docs/ @390px");
+      expect(run.stdout).toContain("ok   / @390px");
+      const written = JSON.parse(readFileSync(report, "utf8")) as { pages: { page: string }[] };
+      expect(written.pages.map((page) => page.page)).toEqual(["about.html", "/docs/", "/"]);
     } finally {
       rmSync(one, { recursive: true, force: true });
     }

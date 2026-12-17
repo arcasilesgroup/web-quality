@@ -101,9 +101,9 @@ describe("the folder server", () => {
     const server = await started(root);
     const port = Number(new URL(server.url).port);
 
-    const escaped = await raw(port, "/../outside.txt");
+    const escaped = await raw(port, "/..%2foutside.txt");
     expect(escaped).toEqual({ status: 404, body: "not found\n" });
-    const encoded = await raw(port, "/%2e%2e/outside.txt");
+    const encoded = await raw(port, "/%2e%2e%2foutside.txt");
     expect(encoded.status).toBe(404);
     expect(encoded.body).not.toContain("not part of the site");
 
