@@ -334,11 +334,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const ownText = (element: Element): boolean =>
     [...element.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
 
-  /** Every line box this element's own text occupies, in document coordinates. */
+  /** Every line box this element's own text occupies, in document coordinates. A single
+   *  glyph is ink a reader sees: a "7" heading a stat card is where that card starts. */
   const linesOf = (element: Element): LineRow[] => {
     const lines: LineRow[] = [];
     [...element.childNodes].forEach((node, nodeIndex) => {
-      if (node.nodeType !== 3 || (node.textContent ?? "").trim().length < 2) return;
+      if (node.nodeType !== 3 || (node.textContent ?? "").trim() === "") return;
       const range = document.createRange();
       range.selectNode(node);
       let lineIndex = 0;

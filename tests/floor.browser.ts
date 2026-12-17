@@ -215,6 +215,31 @@ function wrappedGridPage(): string {
 }
 
 /**
+ * The sound page with a row of stat cards whose figures sit on one line, the first figure a
+ * single glyph, as on a "7 years, 120 projects" strip. A one-character run is ink a reader
+ * sees: skipping it makes its card start at the label below and reads as a ragged row.
+ * `inset` pads one card's top, to prove a real misalignment still fires.
+ */
+function statsPage(figures: readonly string[], inset?: number): string {
+  const cards = figures
+    .map((figure, index) => {
+      const style = index === inset ? ' style="padding-top: 28px"' : "";
+      return `<div class="stat"${style}><span class="figure">${figure}</span><span class="label">Measured runs</span></div>`;
+    })
+    .join("");
+  return soundPage()
+    .replace(
+      "</style>",
+      `  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 24px 0; }
+  .stat { padding: 12px; border: 1px solid #cccccc; }
+  .figure { display: block; font-size: 40px; line-height: 1.2; }
+  .label { display: block; }
+</style>`,
+    )
+    .replace("</main>", `<div class="stats">${cards}</div>\n</main>`);
+}
+
+/**
  * A page that scrolls smoothly unless the floor turns it off first. Its own script appends a
  * low-contrast line the moment a scroll arrives while the root still scrolls smoothly, so a
  * page measured under an animation is reported instead of passing silently.
@@ -355,6 +380,32 @@ describe("the row guard", () => {
     expect(findings.length).toBe(1);
     expect(findings[0]?.message).toContain("nth-of-type(4)");
     expect(findings[0]?.message).toMatch(/starts its first line 12px lower than/);
+  }, 60_000);
+
+  test("a stat row whose first figure is a single glyph is aligned, and is not reported", async () => {
+    writeFileSync(join(root, "stats-7.html"), statsPage(["7", "120", "42"]));
+    writeFileSync(join(root, "stats-5.html"), statsPage(["5", "12", "3"]));
+    const result = await runFloor({
+      targets: [target("stats-7.html"), target("stats-5.html")],
+      widths: [820],
+      checks: ["alignment"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 60_000);
+
+  test("a stat row with one card inset is still reported, single-glyph figure or not", async () => {
+    writeFileSync(join(root, "stats-inset.html"), statsPage(["7", "120", "42"], 0));
+    writeFileSync(join(root, "stats-inset-wide.html"), statsPage(["7", "120", "42"], 1));
+    const result = await runFloor({
+      targets: [target("stats-inset.html"), target("stats-inset-wide.html")],
+      widths: [820],
+      checks: ["alignment"],
+    });
+    const findings = result.findings.filter((finding) => finding.check === "alignment");
+    expect(findings.map((finding) => finding.page).sort()).toEqual(["stats-inset-wide.html", "stats-inset.html"]);
+    expect(findings.find((finding) => finding.page === "stats-inset.html")?.message).toContain("div.stat:nth-of-type(1) starts");
+    expect(findings.find((finding) => finding.page === "stats-inset-wide.html")?.message).toContain("div.stat:nth-of-type(2) starts");
+    expect(findings.every((finding) => /starts its first line 16px lower than/.test(finding.message))).toBe(true);
   }, 60_000);
 
   test("the reflow report carries the layout shift the page really produced", async () => {
