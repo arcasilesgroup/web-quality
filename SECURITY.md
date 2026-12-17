@@ -29,6 +29,10 @@ somebody's site.
   assets — third-party scripts, fonts, images, analytics — a request the page makes, not the engine.
   Anything that makes the engine reach another origin on its own initiative, act with the project's
   session, or let a link probe follow a redirect is a finding.
+- **A local listener that reaches beyond the folder.** With `--dir` the engine opens an HTTP
+  listener on `127.0.0.1` for the run. A listener bound to anything other than loopback, a request
+  path that resolves outside the named folder, or a listener still open after the run ends is a
+  finding.
 - **Code execution out of a measured page.** axe-core's source is injected into the page under
   measurement, and the page is opened with the content security policy bypassed for that
   injection. A page that can use this to run code outside the browser context, or to reach the
@@ -62,6 +66,10 @@ Only the current major line receives security fixes; an older line is archived a
   width (a GET when the server answers 405), and Playwright's download host on the first run on a
   machine without the pinned build; the measured page then loads whatever it references, as it
   does in any browser.
+- **`--dir` serves from loopback only, for the run only.** A `--dir` run opens an HTTP listener on
+  `127.0.0.1` at an ephemeral port, so two runs never collide, and closes it when the run ends. It
+  answers `GET` and `HEAD` for files under the named folder, refuses any path that resolves outside
+  it (404), null bytes and malformed percent-encoding (400), and other methods (405).
 - **The browser is pinned, and fetched once at most.** The engine launches the Chromium build the
   `playwright-core` version pins, and no other browser; the machine's own Google Chrome is never
   launched. When Playwright's cache does not hold that build, Playwright's own installer downloads
