@@ -259,48 +259,6 @@ async function waitForPaint(page: Page): Promise<void> {
     .catch(() => undefined);
 }
 
-/** The page's scrolling container: the window, or a page-level inner scroller. */
-interface ScrollContext {
-  readonly inner: boolean;
-  /** Document Y where the scroller's own visible content starts. */
-  readonly contentTop: number;
-  /** Height of one capture band inside the scroller. */
-  readonly bandHeight: number;
-  /** Height of the scroller's whole scrollable content. */
-  readonly scrollHeight: number;
-}
-
-/** Find the element the page actually scrolls inside, or fall back to the window. */
-function findScrollContext(page: Page): Promise<ScrollContext> {
-  return page.evaluate((viewportHeight) => {
-    const scrolls = (element: Element): boolean => {
-      const overflow = getComputedStyle(element).overflowY;
-      if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
-      return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
-    };
-    const root = document.scrollingElement ?? document.documentElement;
-    const windowScrolls = root.scrollHeight > root.clientHeight + 1;
-    let chosen: Element | null = null;
-    if (!windowScrolls) {
-      for (const element of [document.body, ...document.querySelectorAll("body *")]) {
-        if (!scrolls(element)) continue;
-        if (chosen === null || element.scrollHeight > chosen.scrollHeight) chosen = element;
-      }
-    }
-    (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller = chosen;
-    if (!chosen) {
-      return { inner: false, contentTop: 0, bandHeight: viewportHeight, scrollHeight: root.scrollHeight };
-    }
-    const rect = chosen.getBoundingClientRect();
-    return {
-      inner: true,
-      contentTop: rect.top + scrollY + chosen.clientTop,
-      bandHeight: Math.max(1, Math.min(viewportHeight, chosen.clientHeight)),
-      scrollHeight: chosen.scrollHeight,
-    };
-  }, VIEWPORT_HEIGHT);
-}
-
 /** Scroll a band into view and wait for it to be laid out and painted before sampling it. */
 async function scrollBandAndWait(page: Page, inner: boolean, top: number): Promise<number> {
   return page.evaluate(async ([useInner, target]) => {
@@ -393,7 +351,7 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
   await settle(page);
   await hideGlyphPaint(page);
   await waitForPaint(page);
-  const scroller = await findScrollContext(page);
+  const scroller = data.scroller;
   const atTop = await scrollBandAndWait(page, scroller.inner, 0);
   // Pinned chrome needs its own ground before it is hidden from the bands below.
   const pinned = data.runs.filter((run) => run.fixed);
@@ -408,10 +366,7 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
   const innerBands = new Map<number, RunRow[]>();
   for (const run of data.runs) {
     if (run.fixed) continue;
-    const inScroller =
-      scroller.inner &&
-      run.box.y >= scroller.contentTop - 1 &&
-      run.box.y <= scroller.contentTop + scroller.scrollHeight;
+    const inScroller = run.inScroller;
     const bandHeight = inScroller ? scroller.bandHeight : VIEWPORT_HEIGHT;
     const offset = inScroller ? scroller.contentTop : 0;
     const band = Math.floor((run.box.y - offset) / bandHeight);

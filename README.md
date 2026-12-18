@@ -191,7 +191,8 @@ the image ships is never used.
   `ellipse`, `polygon`, with `circle()`/`ellipse()` radii defaulting to `closest-side` and the
   `closest-side`/`farthest-side` keywords resolved per axis), and legacy `clip` on positioned
   boxes. An overflow clip stops at a positioned descendant's containing block, so a fixed or
-  absolutely positioned descendant that escapes an overflow ancestor is still collected. A box
+  absolutely positioned descendant, and the content inside it, that escapes an overflow ancestor
+  is still collected. A box
   that scrolls (`overflow: auto`/`scroll`) keeps its content addressable instead of clipping it.
   Text behind an opaque overlay or fixed chrome (such as a fixed cookie banner over body text) is
   not modeled, so it can still be collected as painted text and reported as overlaps or measured

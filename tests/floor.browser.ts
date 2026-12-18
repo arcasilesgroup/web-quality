@@ -1795,6 +1795,19 @@ describe("the painted clipping model", () => {
     expect(texts).not.toContain("Fixed clipped by transform");
     expect(texts).toContain("Scrollable content");
   });
+
+  test("the clip stop reaches the children inside an escaping positioned box", async () => {
+    const page = `${BASE}
+      <div class="clip-box"><div style="position: absolute; top: 300px; left: 10px"><span style="color: #0a5c3e">Absolute child escapes</span></div></div>
+      <div class="clip-box"><div style="position: fixed; top: 300px; left: 10px"><span>Fixed child escapes</span></div></div>
+      <div class="clip-box positioned"><div style="position: absolute; top: 300px; left: 10px"><span>Absolute child clipped</span></div></div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    expect(texts).toContain("Absolute child escapes");
+    expect(texts).toContain("Fixed child escapes");
+    expect(texts).not.toContain("Absolute child clipped");
+    expect(data.colours.map((colour) => colour.hex)).toContain("#0a5c3e");
+  });
 });
 
 describe("links inside an aria-hidden wrapper", () => {
@@ -1897,6 +1910,59 @@ describe("contrast inside a page-level inner scroller", () => {
       innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", false),
     );
     const result = await runFloor({ targets: [target("inner-clean.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a taller nested scroll container does not replace the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+  .nested { height: 100px; overflow-y: auto; }
+  .tall { height: 8000px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+  <div class="nested"><div class="tall"></div></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-nested.html"), page);
+    const result = await runFloor({ targets: [target("inner-nested.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a run outside the scroller is not banded against the scroller's scroll", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  aside { position: absolute; top: 0; left: 0; width: 300px; height: 300px; overflow-y: auto; }
+  aside .spacer { height: 1500px; }
+  .faint { color: #dddddd; }
+</style></head>
+<body>
+<main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p style="padding: 24px">Below the fold readable text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p class="faint">Outside the scroller</p>
+</aside>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-outside.html"), page);
+    const result = await runFloor({ targets: [target("inner-outside.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings).toEqual([]);
   }, 120_000);
 });

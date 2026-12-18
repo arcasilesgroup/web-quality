@@ -22,6 +22,7 @@ function layout(overrides: Partial<LayoutData>): LayoutData {
     url: "https://example.test/pricing",
     viewportWidth: 390,
     scrollWidth: 390,
+    scroller: { inner: false, contentTop: 0, bandHeight: 900, scrollHeight: 0 },
     runs: [],
     unmeasuredRuns: 0,
     overlaps: [],

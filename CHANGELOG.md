@@ -12,7 +12,8 @@ contrast.
   defaults to `closest-side`, `closest-side`/`farthest-side` are resolved per axis on ellipses
   instead of collapsing a radius to zero, legacy `clip` is ignored on static boxes, and an
   overflow clip stops at a positioned descendant's containing block so a fixed or absolutely
-  positioned descendant that escapes an overflow ancestor is still collected. A box that scrolls
+  positioned descendant, and the content inside it, that escapes an overflow ancestor is still
+  collected. A box that scrolls
   (`overflow: auto`/`scroll`) is not treated as clipping its content.
 - **User-agent-drawn colours are not page palette drift.** The token pass measures the browser's
   own baseline for unstyled form controls and the UA-painted elements (`option`, `optgroup`,
