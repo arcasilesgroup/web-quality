@@ -191,8 +191,9 @@ the image ships is never used.
   `ellipse`, `polygon`, with `circle()`/`ellipse()` radii defaulting to `closest-side` and the
   `closest-side`/`farthest-side` keywords resolved per axis), and legacy `clip` on positioned
   boxes. A `clip-path` or legacy `clip` reaches the whole ancestor subtree; an ancestor's
-  `clip-path` or overflow clip stops at a scroll container, so content scrolled into view inside
-  it is not dropped. An overflow clip also stops at a positioned descendant's containing block,
+  `clip-path` or overflow clip stops at the chosen page-level scroller so content scrolled into
+  view inside it is not dropped, while clips from nested or non-chosen scroll containers still
+  apply. An overflow clip also stops at a positioned descendant's containing block,
   so a fixed or absolutely positioned descendant, and the content inside it, that escapes an
   overflow ancestor is still collected. A box that scrolls (`overflow: auto`/`scroll`) keeps its
   content addressable instead of clipping it. Text

@@ -1845,6 +1845,28 @@ describe("the painted clipping model", () => {
     expect(shape.runs.map((run) => run.text)).toContain("Below the fold clipped text.");
     expect(shape.colours.map((colour) => colour.hex)).toContain("#0b6d4f");
   });
+
+  test("a scrollable element's own clip-path clips its text and colours together", async () => {
+    const page = `${BASE}<style>.own-clip::after { content: \"\"; display: block; height: 2000px; }</style>
+      <div class="own-clip" style="position: absolute; top: 0; left: 0; width: 390px; height: 900px; overflow-y: auto; clip-path: inset(50%); background: #123456; color: #0a5c3e">Own clipped text</div>`;
+    const data = await collect(page);
+    expect(data.runs.map((run) => run.text)).not.toContain("Own clipped text");
+    expect(data.colours.map((colour) => colour.hex)).not.toContain("#0a5c3e");
+  });
+
+  test("a nested or horizontal scroll container does not escape an ancestor overflow clip", async () => {
+    const page = `${BASE}
+      <div style="height: 40px; overflow: hidden">
+        <div style="height: 120px; overflow-y: auto"><p style="margin: 100px 0 0">Hidden nested text</p></div>
+      </div>
+      <div style="width: 100px; height: 40px; overflow: hidden">
+        <div style="width: 200px; overflow-x: auto"><p style="margin: 0 0 0 150px">Hidden horizontal text</p></div>
+      </div>
+      <div style="height: 2000px"></div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).not.toContain("Hidden nested text");
+    expect(texts).not.toContain("Hidden horizontal text");
+  });
 });
 
 describe("links inside an aria-hidden wrapper", () => {
@@ -2122,6 +2144,70 @@ describe("contrast inside a page-level inner scroller", () => {
 </html>`;
     writeFileSync(join(root, "inner-shared.html"), page);
     const result = await runFloor({ targets: [target("inner-shared.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a scroller that appears after the walk is selected for contrast", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<script>
+  const nativeScrollTo = window.scrollTo.bind(window);
+  window.scrollTo = (...args) => {
+    const main = document.querySelector("main");
+    const faint = main?.querySelector(".faint");
+    if (main && faint && !main.querySelector(".tall")) {
+      const tall = document.createElement("div");
+      tall.className = "tall";
+      tall.style.height = "2000px";
+      faint.before(tall);
+    }
+    nativeScrollTo(...args);
+  };
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-late.html"), page);
+    const result = await runFloor({ targets: [target("inner-late.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a scroller replaced after the walk is selected again for contrast", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<script>
+  const original = document.querySelector("main");
+  original.addEventListener("scroll", () => {
+    if (!original.isConnected) return;
+    const fresh = original.cloneNode(true);
+    original.replaceWith(fresh);
+  });
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-replaced.html"), page);
+    const result = await runFloor({ targets: [target("inner-replaced.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
   }, 120_000);
 });

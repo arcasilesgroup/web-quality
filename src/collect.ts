@@ -543,17 +543,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return null;
   };
 
+  let scrollerElement: Element | null = null;
+
   const scrollsVertically = (element: Element): boolean => {
     const overflow = styleOf(element).overflowY;
     if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
     return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
-  };
-
-  const scrollContainer = (element: Element): boolean => {
-    if (scrollsVertically(element)) return true;
-    const overflowX = styleOf(element).overflowX;
-    if (overflowX !== "auto" && overflowX !== "scroll" && overflowX !== "overlay") return false;
-    return element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1;
   };
 
   /** Every ancestor whose clipping and scrolling reaches this element, nearest first. */
@@ -571,15 +566,15 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   };
 
   /** Clip an extent by every ancestor whose clipping actually reaches this element. */
-  const clipByAncestors = (element: Element, extent: Extent): Extent => {
+  const clipByAncestors = (element: Element, extent: Extent, scroller: Element | null): Extent => {
     let out = extent;
     for (let node = element.parentElement; node; node = node.parentElement) {
-      if (scrollContainer(node)) break;
+      if (node === scroller) break;
       out = applyClipPath(node, out, extentOf(node.getBoundingClientRect()));
       if (isEmptyExtent(out)) return out;
     }
     for (const node of containingAncestors(element)) {
-      if (scrollContainer(node)) break;
+      if (node === scroller) break;
       out = clipToOverflow(node, out);
       if (isEmptyExtent(out)) return out;
     }
@@ -587,20 +582,20 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   };
 
   /** The part of an element's own content (its text lines) that is not clipped away. */
-  const clipContent = (element: Element, extent: Extent): Extent => {
-    const scroller = scrollContainer(element);
-    let out = scroller ? extent : applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+  const clipContent = (element: Element, extent: Extent, scroller: Element | null): Extent => {
+    let out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
     if (isEmptyExtent(out)) return out;
     out = clipToOverflow(element, out);
-    if (isEmptyExtent(out) || scroller) return out;
-    return clipByAncestors(element, out);
+    if (isEmptyExtent(out)) return out;
+    if (element === scroller) return out;
+    return clipByAncestors(element, out, scroller);
   };
 
   /** The part of an element's own box (background and border) that is not clipped away. */
-  const paintedExtent = (element: Element, extent: Extent): Extent => {
+  const paintedExtent = (element: Element, extent: Extent, scroller: Element | null): Extent => {
     const out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
     if (isEmptyExtent(out)) return out;
-    return clipByAncestors(element, out);
+    return clipByAncestors(element, out, scroller);
   };
 
   /**
@@ -676,7 +671,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
             right: line.right + scrollX,
             bottom: line.bottom + scrollY,
           };
-          const visible = clipContent(element, raw);
+          const visible = clipContent(element, raw, scrollerElement);
           const width = visible.right - visible.left;
           const height = visible.bottom - visible.top;
           if (width > 1 && height > 1) {
@@ -712,11 +707,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const scrollingRoot = document.scrollingElement ?? documentElement;
   const windowScrolls = scrollingRoot.scrollHeight > scrollingRoot.clientHeight + 1;
   const windowState = window as unknown as { __webFloorScroller?: Element | null; __webFloorScrollerChosen?: boolean };
-  let scrollerElement: Element | null = null;
   if (windowState.__webFloorScrollerChosen === true) {
     const stored = windowState.__webFloorScroller;
     scrollerElement = stored instanceof Element && stored.isConnected ? stored : null;
-  } else if (!windowScrolls) {
+  }
+  if (scrollerElement === null && !windowScrolls) {
     if (scrollsVertically(document.body)) {
       scrollerElement = document.body;
     } else {
@@ -736,7 +731,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (scrollerElement instanceof HTMLElement) scrollerElement.style.setProperty("scroll-behavior", "auto", "important");
     scrollerElement.scrollTop = 0;
   }
-  if (settings.selectionOnly === true) windowState.__webFloorScrollerChosen = true;
+  if (settings.selectionOnly === true) windowState.__webFloorScrollerChosen = scrollerElement !== null;
   windowState.__webFloorScroller = scrollerElement;
   const scroller: ScrollBox =
     scrollerElement === null
@@ -1153,7 +1148,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     const sides = ["top", "right", "bottom", "left"] as const;
     for (const element of walkedElements) {
       if (element.getAttribute("aria-hidden") === "true" || !isShown(element)) continue;
-      if (isEmptyExtent(paintedExtent(element, extentOf(element.getBoundingClientRect())))) continue;
+      if (isEmptyExtent(paintedExtent(element, extentOf(element.getBoundingClientRect()), scrollerElement))) continue;
       const style = styleOf(element);
       const defaults = userAgentDefault(element, style);
       if (!defaults || !sameColour(defaults.color, style.color)) keep(style.color);

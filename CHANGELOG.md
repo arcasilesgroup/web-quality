@@ -12,8 +12,9 @@ contrast.
   defaults to `closest-side`, `closest-side`/`farthest-side` are resolved per axis on ellipses
   instead of collapsing a radius to zero, legacy `clip` is ignored on static boxes, a `clip-path`
   or legacy `clip` reaches the whole ancestor subtree, an ancestor's `clip-path` or overflow clip
-  stops at a scroll container so content scrolled into view inside it is not dropped, and an
-  overflow clip stops at a positioned descendant's containing block so a fixed or absolutely
+  stops at the chosen page-level scroller so content scrolled into view inside it is not dropped
+  while nested or non-chosen scroll containers still apply their ancestor clips, and an overflow
+  clip stops at a positioned descendant's containing block so a fixed or absolutely
   positioned descendant, and the content inside it, that escapes an overflow ancestor is still
   collected. A box that scrolls (`overflow: auto`/`scroll`) is not treated as clipping its
   content.
