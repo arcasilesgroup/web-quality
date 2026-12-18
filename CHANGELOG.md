@@ -30,8 +30,8 @@ contrast.
   two viewport edges and is not nested in another scroll container, the contrast pass discovers
   the largest such scroller, bands its content and scrolls it per band, mapping each band to the
   capture coordinates. The page walk scrolls that scroller too, pre-existing inner scroll offsets
-  are reset, scrolling is forced instant, runs inside nested scroll containers are not banded with
-  it, and off-viewport contrast failures in those layouts are now measured.
+  are reset, scrolling is forced instant, runs inside nested vertically scrolling containers are not
+  banded with it, and off-viewport contrast failures in those layouts are now measured.
 
 # 1.1.0
 

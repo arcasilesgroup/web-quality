@@ -2266,6 +2266,29 @@ describe("contrast inside a page-level inner scroller", () => {
     expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
   }, 120_000);
 
+  test("a horizontally scrolling descendant still bands with the chosen scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  pre { margin: 0; overflow-x: auto; white-space: pre; }
+  .faint { color: #dddddd; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <pre><code class="faint">Code faint below the fold and then a very long line that overflows horizontally</code></pre>
+  <div style="height: 200px"></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-horizontal.html"), page);
+    const result = await runFloor({ targets: [target("inner-horizontal.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("in main > pre > code.faint measures");
+  }, 120_000);
+
   test("runs inside a nested scroll container are not banded with the outer scroller", async () => {
     const page = `<!doctype html>
 <html lang="en">

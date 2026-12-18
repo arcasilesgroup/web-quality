@@ -551,13 +551,6 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
   };
 
-  const scrollContainer = (element: Element): boolean => {
-    if (scrollsVertically(element)) return true;
-    const overflowX = styleOf(element).overflowX;
-    if (overflowX !== "auto" && overflowX !== "scroll" && overflowX !== "overlay") return false;
-    return element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1;
-  };
-
   /** Every ancestor whose clipping and scrolling reaches this element, nearest first. */
   const containingAncestors = (element: Element): Element[] => {
     const chain: Element[] = [];
@@ -745,9 +738,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           scrollHeight: scrollerElement.scrollHeight,
         };
   const nearestScrollContainer = (element: Element): Element | null => {
-    if (scrollContainer(element)) return element;
+    if (scrollsVertically(element)) return element;
     for (const node of containingAncestors(element)) {
-      if (scrollContainer(node)) return node;
+      if (scrollsVertically(node)) return node;
     }
     return null;
   };

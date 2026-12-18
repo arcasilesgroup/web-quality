@@ -207,9 +207,9 @@ the image ships is never used.
   another scroll container, the contrast pass picks the largest such scroller and scrolls it band
   by band like the window, so off-viewport runs inside it are measured. The page walk scrolls it
   too, so reveal-on-scroll content inside it is collected, and a pre-existing inner scroll offset
-  is reset before coordinates are read. Runs inside nested scroll containers are not banded with
-  the chosen scroller, and partial scrollers that do not anchor to viewport edges are not
-  scrolled, so their off-viewport text is not contrast-measured.
+  is reset before coordinates are read. Runs inside nested vertically scrolling containers are not
+  banded with the chosen scroller, and partial scrollers that do not anchor to viewport edges are
+  not scrolled, so their off-viewport text is not contrast-measured.
 - **Browser-drawn colours are excluded for known UA-painted elements.** An unstyled control or
   UA-painted element (`input`, `textarea`, `select`, `option`, `optgroup`, `button`, `fieldset`,
   `hr`, `dialog`, `mark`) whose computed ink, background or border equals the browser's own
