@@ -997,7 +997,7 @@ describe("the command line", () => {
     try {
       writeFileSync(join(one, "sound.html"), soundPage());
       const run = cli("--dir", one, "--widths", "390");
-      expect(run.stdout).toContain("web-floor: 2 page measurement(s), 0 problems.");
+      expect(run.stdout).toContain("web-quality: 2 page measurement(s), 0 problems.");
       expect(run.status).toBe(0);
     } finally {
       rmSync(one, { recursive: true, force: true });
@@ -1189,7 +1189,7 @@ describe("the command line", () => {
       writeFileSync(join(one, "sound.html"), soundPage());
       const run = cli("--dir", one, "--widths", "320", "390", "--checks", "links", "reflow");
       expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout).toContain("web-floor: 3 page measurement(s), 0 problems.");
+      expect(run.stdout).toContain("web-quality: 3 page measurement(s), 0 problems.");
     } finally {
       rmSync(one, { recursive: true, force: true });
     }
@@ -1674,7 +1674,7 @@ describe("the built command, on Node", () => {
     try {
       writeFileSync(join(one, "sound.html"), soundPage());
       const run = built("--dir", one, "--widths", "390");
-      expect(run.stdout).toContain("web-floor: 2 page measurement(s), 0 problems.");
+      expect(run.stdout).toContain("web-quality: 2 page measurement(s), 0 problems.");
       expect(run.status).toBe(0);
     } finally {
       rmSync(one, { recursive: true, force: true });

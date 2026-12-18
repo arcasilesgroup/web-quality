@@ -123,4 +123,17 @@ describe("reading a line of flags", () => {
     expect(USAGE).toContain("0  nothing to fix");
     expect(USAGE).toContain("2  a usage or configuration error");
   });
+
+  test("--json without a path is the command tree beside --help, and refused anywhere else", () => {
+    expect(parseArgs(["--help", "--json"])).toMatchObject({ help: true, helpJson: true, json: null });
+    expect(parseArgs(["--json", "--help"])).toMatchObject({ help: true, helpJson: true, json: null });
+    expect(parseArgs(["--help", "--json", "out.json"])).toMatchObject({ help: true, helpJson: false, json: "out.json" });
+    expect(refusal(["--version", "--json"])).toContain("--json needs a value");
+    expect(refusal(["--help", "--dir"])).toContain("--dir needs a value");
+  });
+
+  test("--version asks for the version and nothing else does", () => {
+    expect(parseArgs(["--version"]).version).toBe(true);
+    expect(parseArgs(["--dir", "dist"]).version).toBe(false);
+  });
 });

@@ -1,3 +1,21 @@
+# 1.2.0
+
+Released 2026-12-18. The command says who it is: `web-quality`, its version and its command tree.
+
+## Added
+
+- `--version` prints the full product name and version: `Arcasiles Web Quality <version>`.
+- `--help --json` prints the whole command tree as JSON, in the shape the other Arcasiles binaries
+  use: `product`, `binaries`, `version`, `flags` and `commands`. `--json` followed by a path keeps
+  its meaning, and `--json` without one is still refused on any line that does not ask for `--help`.
+
+## Changed
+
+- **The command calls itself `web-quality`.** The help page, the summary line and every refusal were
+  signed `web-floor`. A script that searches a log for `web-floor:` has to search for `web-quality:`.
+  Exit codes, findings and the `--json` report are unchanged. `web-floor` stays installed as an alias
+  of the same command, and the configuration file is still `web-floor.config.*`.
+
 # 1.1.2
 
 Released 2026-12-18. Contrast edge cases for page-level inner scrollers.

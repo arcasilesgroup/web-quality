@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { chromium, type Browser, type LaunchOptions } from "playwright-core";
+import { BINARY } from "./version.ts";
 
 /** The pinned build, in Chrome's own headless mode rather than the headless shell. */
 const PINNED: LaunchOptions = { channel: "chromium" };
@@ -27,7 +28,7 @@ const requireHere = createRequire(import.meta.url);
 /** Playwright's own installer, asked for the one browser this package launches. */
 export function installPinned(): void {
   const version = (requireHere("playwright-core/package.json") as { version: string }).version;
-  process.stderr.write(`web-floor: downloading the Chromium pinned by Playwright ${version}, once, into Playwright's cache…\n`);
+  process.stderr.write(`${BINARY}: downloading the Chromium pinned by Playwright ${version}, once, into Playwright's cache…\n`);
   const installer = join(dirname(requireHere.resolve("playwright-core/package.json")), "cli.js");
   const installed = spawnSync(process.execPath, [installer, "install", "--no-shell", "--no-progress", "chromium"], {
     stdio: ["ignore", "pipe", "pipe"],

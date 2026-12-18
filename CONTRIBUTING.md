@@ -53,8 +53,9 @@ Every change ships with the test that would have caught it. Two suites, and the 
 deliberate:
 
 - **`bun test`** runs on a machine with no browser. It decides the command line, the wording and
-  the standard behind every finding, the PNG decoder, the configuration reader, and two contract
-  tests: what the packed tarball carries, and what the release workflow is allowed to do.
+  the standard behind every finding, the PNG decoder, the configuration reader, and three contract
+  tests: what the packed tarball carries, what each installed name answers to `--version` and
+  `--help --json` when it runs on Node, and what the release workflow is allowed to do.
 - **`bun run test:browser`** drives a real browser against fixture pages, and the built command on
   Node. It is slower, and it is the half that proves the measurements are measurements. It is one
   page per defect: each defect page is the sound page with exactly one edit, so a passing run proves

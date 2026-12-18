@@ -3,6 +3,7 @@
 // test in `tests/args.test.ts` rather than a run somebody has to remember to try.
 
 import { CHECKS, CHECK_SUMMARY, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
+import { BINARIES, BINARY, PRODUCT_NAME } from "./version.ts";
 
 export interface Cli {
   dir: string | null;
@@ -17,34 +18,67 @@ export interface Cli {
   baseline: string | null;
   tokens: string | null;
   quiet: boolean;
+  version: boolean;
   help: boolean;
+  /** `--json` beside `--help` and with no path: the command tree instead of the usage page. */
+  helpJson: boolean;
 }
 
 /** A refusal the caller explains to the reader and exits 2 for: never a measured defect. */
 export class UsageError extends Error {}
 
-export const USAGE = `web-floor — the web quality floor: measured defects, no opinions
+/** One flag, as the usage page and the JSON command tree both describe it. */
+interface Option {
+  readonly flag: string;
+  /** What the flag takes, as the usage page spells it; absent when the flag takes nothing. */
+  readonly value?: string;
+  /** One entry per line the usage page prints. */
+  readonly helps: readonly string[];
+  /** Whether it qualifies `measure <url>`, rather than naming another target or asking about the command. */
+  readonly measure: boolean;
+}
 
-  web-floor measure <url> [options]               the one page at <url>, the shape a README shows
-  web-floor --dir <folder> [options]              every .html under <folder>
-  web-floor --base <url> [--routes / /about …]    served output, one route per page
+export const OPTIONS: readonly Option[] = [
+  { flag: "--dir", value: "<folder>", helps: ["measure every .html file below this folder, served over local HTTP"], measure: false },
+  { flag: "--base", value: "<url>", helps: ["measure routes of a running server (serve the BUILD, not a dev server)"], measure: false },
+  { flag: "--routes", value: "<path…>", helps: ["routes to measure with --base (default: /)"], measure: true },
+  { flag: "--widths", value: "<px…>", helps: [`viewport widths (default: ${DEFAULT_WIDTHS.join(" ")})`], measure: true },
+  { flag: "--checks", value: "<name…>", helps: ["passes to run (default: all of them)"], measure: true },
+  { flag: "--aaa", helps: ["hold text to AAA (7:1, or 4.5:1 when large) instead of AA"], measure: true },
+  { flag: "--json", value: "<path>", helps: ["every finding, and each page's pass, width and text anchors, as JSON"], measure: true },
+  {
+    flag: "--baseline",
+    value: "<path>",
+    helps: [
+      "how many text runs moved since that JSON was written; fails the run only",
+      "when either side's anchors were cut short by the text-run ceiling",
+    ],
+    measure: true,
+  },
+  { flag: "--tokens", value: "<path>", helps: ["a DTCG 2025.10 tokens file; every other colour on the page is a finding"], measure: true },
+  { flag: "--quiet", helps: ["print only the findings and the summary"], measure: true },
+  { flag: "--version", helps: ["print the product name and version"], measure: false },
+  { flag: "--help", helps: ["this page; add --json, with no path, for the command tree as JSON"], measure: false },
+];
+
+const MEASURE = { usage: `${BINARY} measure <url> [options]`, description: "the one page at <url>, the shape a README shows" };
+
+function optionLine({ flag, value, helps }: Option): string {
+  const typed = value === undefined ? flag : `${flag} ${value}`;
+  return `  ${typed.padEnd(20)} ${helps.join(`\n${" ".repeat(23)}`)}`;
+}
+
+export const USAGE = `${BINARY} — the web quality floor: measured defects, no opinions
+
+  ${MEASURE.usage.padEnd(49)} ${MEASURE.description}
+  ${BINARY} --dir <folder> [options]              every .html under <folder>
+  ${BINARY} --base <url> [--routes / /about …]    served output, one route per page
 
 What the page is measured against: WCAG 2.2 AA for contrast, targets and reflow; axe-core
 for the rules markup can decide; zero cumulative layout shift for the load.
 
 Options
-  --dir <folder>       measure every .html file below this folder, served over local HTTP
-  --base <url>         measure routes of a running server (serve the BUILD, not a dev server)
-  --routes <path…>     routes to measure with --base (default: /)
-  --widths <px…>       viewport widths (default: ${DEFAULT_WIDTHS.join(" ")})
-  --checks <name…>     passes to run (default: all of them)
-  --aaa                hold text to AAA (7:1, or 4.5:1 when large) instead of AA
-  --json <path>        every finding, and each page's pass, width and text anchors, as JSON
-  --baseline <path>    how many text runs moved since that JSON was written; fails the run only
-                       when either side's anchors were cut short by the text-run ceiling
-  --tokens <path>      a DTCG 2025.10 tokens file; every other colour on the page is a finding
-  --quiet              print only the findings and the summary
-  --help               this page
+${OPTIONS.map(optionLine).join("\n")}
 
 Checks
 ${CHECKS.map((check) => `  ${check.padEnd(13)} ${CHECK_SUMMARY[check]}`).join("\n")}
@@ -57,6 +91,35 @@ Exit codes
   0  nothing to fix — a warning to confirm does not fail the run
   1  one or more problems
   2  a usage or configuration error, or a page that would not open`;
+
+/**
+ * `--help --json`: the whole command tree for a program, in the shape the other Arcasiles
+ * binaries print. It is read from the table the usage page prints, so the two cannot disagree.
+ */
+export function renderHelpJson(version: string): string {
+  const describe = ({ flag, value, helps }: Option) => ({
+    name: flag,
+    ...(value === undefined ? {} : { value }),
+    description: helps.join(" "),
+  });
+  const tree = {
+    product: PRODUCT_NAME,
+    binaries: BINARIES,
+    version,
+    flags: OPTIONS.map(describe),
+    commands: [
+      {
+        name: "measure",
+        ...MEASURE,
+        audience: "human",
+        subcommands: [],
+        flags: OPTIONS.filter((option) => option.measure).map(describe),
+        note: "The same run as --base <url> --routes <url>. With no command, --dir or --base names what is measured.",
+      },
+    ],
+  };
+  return `${JSON.stringify(tree, null, 2)}\n`;
+}
 
 /**
  * `measure <url>` is the one form a reader types from a README, so it is read here as
@@ -87,11 +150,18 @@ export function parseArgs(argv: readonly string[]): Cli {
     baseline: null,
     tokens: null,
     quiet: false,
+    version: false,
     help: false,
+    helpJson: false,
   };
+  const asksForHelp = argv.includes("--help");
   let pending: { name: string; values: string[] } | null = null;
 
   const apply = (flag: { name: string; values: string[] }): void => {
+    if (flag.name === "json" && flag.values.length === 0 && asksForHelp) {
+      cli.helpJson = true;
+      return;
+    }
     if (flag.values.length === 0) throw new UsageError(`--${flag.name} needs a value`);
     if (flag.name === "routes") cli.routes = flag.values;
     else if (flag.name === "widths") {
@@ -112,6 +182,7 @@ export function parseArgs(argv: readonly string[]): Cli {
       const name = argument.slice(2);
       if (name === "aaa") cli.level = "aaa";
       else if (name === "help") cli.help = true;
+      else if (name === "version") cli.version = true;
       else if (name === "quiet") cli.quiet = true;
       else if (SCALAR_FLAGS.has(name) || LIST_FLAGS.has(name)) pending = { name, values: [] };
       else throw new UsageError(`unknown flag --${name}`);
