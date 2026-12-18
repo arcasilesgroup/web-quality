@@ -13,8 +13,9 @@ contrast.
   instead of collapsing a radius to zero, legacy `clip` is ignored on static boxes, a `clip-path`
   or legacy `clip` reaches the whole ancestor subtree, an ancestor's `clip-path` or overflow clip
   stops at the chosen page-level scroller so content scrolled into view inside it is not dropped
-  while nested or non-chosen scroll containers still apply their ancestor clips, and an overflow
-  clip stops at a positioned descendant's containing block so a fixed or absolutely
+  while the chosen scroller's own cross-axis `overflow: hidden`/`clip` and nested or non-chosen
+  scroll containers still apply their clips, and an overflow clip stops at a positioned
+  descendant's containing block so a fixed or absolutely
   positioned descendant, and the content inside it, that escapes an overflow ancestor is still
   collected. A box that scrolls (`overflow: auto`/`scroll`) is not treated as clipping its
   content.
@@ -29,8 +30,8 @@ contrast.
   two viewport edges and is not nested in another scroll container, the contrast pass discovers
   the largest such scroller, bands its content and scrolls it per band, mapping each band to the
   capture coordinates. The page walk scrolls that scroller too, pre-existing inner scroll offsets
-  are reset, scrolling is forced instant, and off-viewport contrast failures in those layouts are
-  now measured.
+  are reset, scrolling is forced instant, runs inside nested scroll containers are not banded with
+  it, and off-viewport contrast failures in those layouts are now measured.
 
 # 1.1.0
 

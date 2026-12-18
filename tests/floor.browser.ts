@@ -1867,6 +1867,21 @@ describe("the painted clipping model", () => {
     expect(texts).not.toContain("Hidden nested text");
     expect(texts).not.toContain("Hidden horizontal text");
   });
+
+  test("the chosen scroller still clips its descendants across its non-scrolling axis", async () => {
+    const page = `${BASE}
+      <main style="height: 100vh; width: 200px; overflow-y: auto; overflow-x: hidden">
+        <p style="margin: 0; white-space: nowrap">A very long line of text that exceeds the available box width by a wide margin</p>
+        <p style="position: relative; left: 400px; margin: 0; white-space: nowrap; color: #0a5c3e">Outside colour text</p>
+        <div style="height: 2000px"></div>
+      </main>`;
+    const data = await collect(page);
+    const long = data.runs.find((run) => run.text.startsWith("A very long line"));
+    expect(long).toBeDefined();
+    expect((long?.box.x ?? 0) + (long?.box.w ?? 0)).toBeLessThanOrEqual(201);
+    expect(data.runs.map((run) => run.text)).not.toContain("Outside colour text");
+    expect(data.colours.map((colour) => colour.hex)).not.toContain("#0a5c3e");
+  });
 });
 
 describe("links inside an aria-hidden wrapper", () => {
@@ -2209,6 +2224,68 @@ describe("contrast inside a page-level inner scroller", () => {
     writeFileSync(join(root, "inner-replaced.html"), page);
     const result = await runFloor({ targets: [target("inner-replaced.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("an aside chosen before the walk yields to a larger main that loads later", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { flex: 1; min-width: 0; height: 100vh; overflow-y: auto; }
+  aside { flex: 0 0 110px; height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body>
+<main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p>Menu item</p>
+</aside>
+<script>
+  const main = document.querySelector("main");
+  const faint = main.querySelector(".faint");
+  const aside = document.querySelector("aside");
+  let grown = false;
+  aside.addEventListener("scroll", () => {
+    if (grown) return;
+    grown = true;
+    const hero = document.createElement("div");
+    hero.style.height = "2000px";
+    faint.before(hero);
+  });
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-aside.html"), page);
+    const result = await runFloor({ targets: [target("inner-aside.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("runs inside a nested scroll container are not banded with the outer scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .nested { height: 100px; overflow-y: auto; }
+  .tall { height: 1000px; }
+  .spacer { height: 1500px; }
+  .faint { color: #dddddd; }
+</style></head>
+<body><main>
+  <div class="nested"><div class="tall"></div><p class="faint">Hidden nested faint text</p></div>
+  <div class="spacer"></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-nested-contrast.html"), page);
+    const result = await runFloor({ targets: [target("inner-nested-contrast.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
   }, 120_000);
 });
 

@@ -551,6 +551,13 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
   };
 
+  const scrollContainer = (element: Element): boolean => {
+    if (scrollsVertically(element)) return true;
+    const overflowX = styleOf(element).overflowX;
+    if (overflowX !== "auto" && overflowX !== "scroll" && overflowX !== "overlay") return false;
+    return element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1;
+  };
+
   /** Every ancestor whose clipping and scrolling reaches this element, nearest first. */
   const containingAncestors = (element: Element): Element[] => {
     const chain: Element[] = [];
@@ -574,9 +581,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (isEmptyExtent(out)) return out;
     }
     for (const node of containingAncestors(element)) {
-      if (node === scroller) break;
       out = clipToOverflow(node, out);
       if (isEmptyExtent(out)) return out;
+      if (node === scroller) return out;
     }
     return out;
   };
@@ -706,12 +713,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   };
   const scrollingRoot = document.scrollingElement ?? documentElement;
   const windowScrolls = scrollingRoot.scrollHeight > scrollingRoot.clientHeight + 1;
-  const windowState = window as unknown as { __webFloorScroller?: Element | null; __webFloorScrollerChosen?: boolean };
-  if (windowState.__webFloorScrollerChosen === true) {
-    const stored = windowState.__webFloorScroller;
-    scrollerElement = stored instanceof Element && stored.isConnected ? stored : null;
-  }
-  if (scrollerElement === null && !windowScrolls) {
+  const windowState = window as unknown as { __webFloorScroller?: Element | null };
+  if (!windowScrolls) {
     if (scrollsVertically(document.body)) {
       scrollerElement = document.body;
     } else {
@@ -731,7 +734,6 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (scrollerElement instanceof HTMLElement) scrollerElement.style.setProperty("scroll-behavior", "auto", "important");
     scrollerElement.scrollTop = 0;
   }
-  if (settings.selectionOnly === true) windowState.__webFloorScrollerChosen = scrollerElement !== null;
   windowState.__webFloorScroller = scrollerElement;
   const scroller: ScrollBox =
     scrollerElement === null
@@ -742,8 +744,15 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           bandHeight: Math.max(1, Math.min(viewportHeight, scrollerElement.clientHeight)),
           scrollHeight: scrollerElement.scrollHeight,
         };
+  const nearestScrollContainer = (element: Element): Element | null => {
+    if (scrollContainer(element)) return element;
+    for (const node of containingAncestors(element)) {
+      if (scrollContainer(node)) return node;
+    }
+    return null;
+  };
   const scrollsWith = (element: Element): boolean =>
-    scrollerElement !== null && (element === scrollerElement || containingAncestors(element).includes(scrollerElement));
+    scrollerElement !== null && nearestScrollContainer(element) === scrollerElement;
   if (settings.selectionOnly === true) {
     return {
       url: location.href,
