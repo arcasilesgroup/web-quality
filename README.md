@@ -190,10 +190,12 @@ the image ships is never used.
   `overflow: hidden`/`clip` (and `contain: paint`), `clip-path` basic shapes (`inset`, `circle`,
   `ellipse`, `polygon`, with `circle()`/`ellipse()` radii defaulting to `closest-side` and the
   `closest-side`/`farthest-side` keywords resolved per axis), and legacy `clip` on positioned
-  boxes. A `clip-path` or legacy `clip` reaches the whole ancestor subtree; an overflow clip stops
-  at a positioned descendant's containing block, so a fixed or absolutely positioned descendant,
-  and the content inside it, that escapes an overflow ancestor is still collected. A box that
-  scrolls (`overflow: auto`/`scroll`) keeps its content addressable instead of clipping it. Text
+  boxes. A `clip-path` or legacy `clip` reaches the whole ancestor subtree; an ancestor's
+  `clip-path` or overflow clip stops at a scroll container, so content scrolled into view inside
+  it is not dropped. An overflow clip also stops at a positioned descendant's containing block,
+  so a fixed or absolutely positioned descendant, and the content inside it, that escapes an
+  overflow ancestor is still collected. A box that scrolls (`overflow: auto`/`scroll`) keeps its
+  content addressable instead of clipping it. Text
   behind an opaque overlay or fixed chrome (such as a fixed cookie banner over body text) is not
   modeled, so it can still be collected as painted text and reported as overlaps or measured
   against the pixels that cover it.
@@ -201,9 +203,11 @@ the image ships is never used.
   inside `body`, or inside a top-level element that lies within the viewport, touches at least two
   viewport edges (allowing persistent chrome such as a header or sidebar) and is not nested in
   another scroll container, the contrast pass picks the largest such scroller and scrolls it band
-  by band like the window, so off-viewport runs inside it are measured. Nested scroll containers
-  and partial scrollers that do not anchor to viewport edges are not scrolled, so their
-  off-viewport text is not contrast-measured.
+  by band like the window, so off-viewport runs inside it are measured. The page walk scrolls it
+  too, so reveal-on-scroll content inside it is collected, and a pre-existing inner scroll offset
+  is reset before coordinates are read. Nested scroll containers and partial scrollers that do
+  not anchor to viewport edges are not scrolled, so their off-viewport text is not
+  contrast-measured.
 - **Browser-drawn colours are excluded for known UA-painted elements.** An unstyled control or
   UA-painted element (`input`, `textarea`, `select`, `option`, `optgroup`, `button`, `fieldset`,
   `hr`, `dialog`, `mark`) whose computed ink, background or border equals the browser's own

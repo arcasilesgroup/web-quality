@@ -120,6 +120,8 @@ export interface CollectSettings {
   readonly colours: boolean;
   /** The most runs of text to store: what the pairwise overlap scan pays for, bounded. */
   readonly maxTextRuns: number;
+  /** Resolve the page-level scroller only, returning empty measurements. */
+  readonly selectionOnly?: boolean;
 }
 
 /** The measurement pass for one page: what the browser actually laid out and painted. */
@@ -541,6 +543,19 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return null;
   };
 
+  const scrollsVertically = (element: Element): boolean => {
+    const overflow = styleOf(element).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
+    return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
+  };
+
+  const scrollContainer = (element: Element): boolean => {
+    if (scrollsVertically(element)) return true;
+    const overflowX = styleOf(element).overflowX;
+    if (overflowX !== "auto" && overflowX !== "scroll" && overflowX !== "overlay") return false;
+    return element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1;
+  };
+
   /** Every ancestor whose clipping and scrolling reaches this element, nearest first. */
   const containingAncestors = (element: Element): Element[] => {
     const chain: Element[] = [];
@@ -559,10 +574,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const clipByAncestors = (element: Element, extent: Extent): Extent => {
     let out = extent;
     for (let node = element.parentElement; node; node = node.parentElement) {
+      if (scrollContainer(node)) break;
       out = applyClipPath(node, out, extentOf(node.getBoundingClientRect()));
       if (isEmptyExtent(out)) return out;
     }
     for (const node of containingAncestors(element)) {
+      if (scrollContainer(node)) break;
       out = clipToOverflow(node, out);
       if (isEmptyExtent(out)) return out;
     }
@@ -571,10 +588,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
   /** The part of an element's own content (its text lines) that is not clipped away. */
   const clipContent = (element: Element, extent: Extent): Extent => {
-    let out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+    const scroller = scrollContainer(element);
+    let out = scroller ? extent : applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
     if (isEmptyExtent(out)) return out;
     out = clipToOverflow(element, out);
-    if (isEmptyExtent(out)) return out;
+    if (isEmptyExtent(out) || scroller) return out;
     return clipByAncestors(element, out);
   };
 
@@ -675,11 +693,6 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
   /* scrolling ------------------------------------------------------------ */
   const viewportHeight = window.innerHeight;
-  const scrollsVertically = (element: Element): boolean => {
-    const overflow = styleOf(element).overflowY;
-    if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
-    return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
-  };
   const nestedInScroller = (element: Element): boolean => {
     for (let node = element.parentElement; node && node !== documentElement; node = node.parentElement) {
       if (scrollsVertically(node)) return true;
@@ -698,8 +711,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   };
   const scrollingRoot = document.scrollingElement ?? documentElement;
   const windowScrolls = scrollingRoot.scrollHeight > scrollingRoot.clientHeight + 1;
+  const windowState = window as unknown as { __webFloorScroller?: Element | null; __webFloorScrollerChosen?: boolean };
   let scrollerElement: Element | null = null;
-  if (!windowScrolls) {
+  if (windowState.__webFloorScrollerChosen === true) {
+    const stored = windowState.__webFloorScroller;
+    scrollerElement = stored instanceof Element && stored.isConnected ? stored : null;
+  } else if (!windowScrolls) {
     if (scrollsVertically(document.body)) {
       scrollerElement = document.body;
     } else {
@@ -719,7 +736,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (scrollerElement instanceof HTMLElement) scrollerElement.style.setProperty("scroll-behavior", "auto", "important");
     scrollerElement.scrollTop = 0;
   }
-  (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller = scrollerElement;
+  if (settings.selectionOnly === true) windowState.__webFloorScrollerChosen = true;
+  windowState.__webFloorScroller = scrollerElement;
   const scroller: ScrollBox =
     scrollerElement === null
       ? { inner: false, contentTop: 0, bandHeight: viewportHeight, scrollHeight: scrollingRoot.scrollHeight }
@@ -731,6 +749,23 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         };
   const scrollsWith = (element: Element): boolean =>
     scrollerElement !== null && (element === scrollerElement || containingAncestors(element).includes(scrollerElement));
+  if (settings.selectionOnly === true) {
+    return {
+      url: location.href,
+      viewportWidth,
+      scrollWidth: documentElement.scrollWidth,
+      scroller,
+      runs: [],
+      unmeasuredRuns: 0,
+      overlaps: [],
+      smallTargets: [],
+      misalignedRows: [],
+      clipped: [],
+      links: [],
+      ids: [],
+      colours: [],
+    };
+  }
 
   const runs: RunRow[] = [];
   let unmeasuredRuns = 0;

@@ -11,10 +11,12 @@ contrast.
   `polygon`) and legacy `clip` on positioned boxes. A `circle()`/`ellipse()` without a radius now
   defaults to `closest-side`, `closest-side`/`farthest-side` are resolved per axis on ellipses
   instead of collapsing a radius to zero, legacy `clip` is ignored on static boxes, a `clip-path`
-  or legacy `clip` reaches the whole ancestor subtree, and an overflow clip stops at a positioned
-  descendant's containing block so a fixed or absolutely positioned descendant, and the content
-  inside it, that escapes an overflow ancestor is still collected. A box that scrolls
-  (`overflow: auto`/`scroll`) is not treated as clipping its content.
+  or legacy `clip` reaches the whole ancestor subtree, an ancestor's `clip-path` or overflow clip
+  stops at a scroll container so content scrolled into view inside it is not dropped, and an
+  overflow clip stops at a positioned descendant's containing block so a fixed or absolutely
+  positioned descendant, and the content inside it, that escapes an overflow ancestor is still
+  collected. A box that scrolls (`overflow: auto`/`scroll`) is not treated as clipping its
+  content.
 - **User-agent-drawn colours are not page palette drift.** The token pass measures the browser's
   own baseline for unstyled form controls and the UA-painted elements (`option`, `optgroup`,
   `fieldset`, `hr`, `dialog`, `mark`) in an empty iframe, mirroring the element's `disabled`
@@ -25,7 +27,9 @@ contrast.
   or inside a top-level `main`/app-shell element that lies within the viewport, anchors to at least
   two viewport edges and is not nested in another scroll container, the contrast pass discovers
   the largest such scroller, bands its content and scrolls it per band, mapping each band to the
-  capture coordinates. Off-viewport contrast failures in those layouts are now measured.
+  capture coordinates. The page walk scrolls that scroller too, pre-existing inner scroll offsets
+  are reset, scrolling is forced instant, and off-viewport contrast failures in those layouts are
+  now measured.
 
 # 1.1.0
 

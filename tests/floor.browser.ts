@@ -1825,6 +1825,26 @@ describe("the painted clipping model", () => {
     expect(colours).not.toContain("#0a5c3e");
     expect(colours).not.toContain("#0b6d4f");
   });
+
+  test("an ancestor clip above a scroll container does not drop its scrolled content", async () => {
+    const layout = `<style>
+      html, body { height: 100%; margin: 0; overflow: hidden; }
+      body { background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+      main { height: 100%; overflow-y: auto; }
+      .spacer { height: 2000px; }
+    </style>`;
+    const overflow = await collect(
+      `${layout}<main><div class="spacer"></div>Direct below the fold text.<p style="color: #0a5c3e">Below the fold overflow text.</p></main>`,
+    );
+    expect(overflow.runs.some((run) => run.text.startsWith("Direct below the fold"))).toBe(true);
+    expect(overflow.runs.map((run) => run.text)).toContain("Below the fold overflow text.");
+    expect(overflow.colours.map((colour) => colour.hex)).toContain("#0a5c3e");
+    const shape = await collect(
+      `${layout}<style>body { clip-path: inset(0); }</style><main><div class="spacer"></div><p style="color: #0b6d4f">Below the fold clipped text.</p></main>`,
+    );
+    expect(shape.runs.map((run) => run.text)).toContain("Below the fold clipped text.");
+    expect(shape.colours.map((colour) => colour.hex)).toContain("#0b6d4f");
+  });
 });
 
 describe("links inside an aria-hidden wrapper", () => {
@@ -2065,6 +2085,43 @@ describe("contrast inside a page-level inner scroller", () => {
 </html>`;
     writeFileSync(join(root, "inner-reveal.html"), page);
     const result = await runFloor({ targets: [target("inner-reveal.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("walk and the collector share the largest viewport-anchored scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { flex: 1; min-width: 0; overflow-y: auto; }
+  aside { flex: 0 0 110px; height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .reveal { opacity: 0; }
+  .reveal.shown { opacity: 1; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="reveal faint">Below the fold faint text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p>Sidebar readable text.</p>
+</aside>
+<script>
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) entry.target.classList.add("shown");
+    }
+  });
+  observer.observe(document.querySelector(".reveal"));
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-shared.html"), page);
+    const result = await runFloor({ targets: [target("inner-shared.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
   }, 120_000);
 });
