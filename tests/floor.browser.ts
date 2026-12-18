@@ -1808,6 +1808,23 @@ describe("the painted clipping model", () => {
     expect(texts).not.toContain("Absolute child clipped");
     expect(data.colours.map((colour) => colour.hex)).toContain("#0a5c3e");
   });
+
+  test("a clip-path or legacy clip reaches the subtree of a box that escapes an overflow ancestor", async () => {
+    const page = `${BASE}
+      <div style="width: 200px; height: 100px; clip-path: inset(50%); background: #123456">
+        <div style="position: absolute; top: 400px; left: 0"><span style="color: #0a5c3e">Clipped escapee</span></div>
+      </div>
+      <div style="position: absolute; top: 0; left: 0; width: 200px; height: 100px; clip: rect(0 0 0 0); background: #654321">
+        <div style="position: fixed; top: 300px; left: 0"><span style="color: #0b6d4f">Fixed legacy escapee</span></div>
+      </div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    expect(texts).not.toContain("Clipped escapee");
+    expect(texts).not.toContain("Fixed legacy escapee");
+    const colours = data.colours.map((colour) => colour.hex);
+    expect(colours).not.toContain("#0a5c3e");
+    expect(colours).not.toContain("#0b6d4f");
+  });
 });
 
 describe("links inside an aria-hidden wrapper", () => {
@@ -1901,6 +1918,50 @@ describe("contrast inside a page-level inner scroller", () => {
       innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", true),
     );
     const result = await runFloor({ targets: [target("inner-main.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a main below a header is found as the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; flex-direction: column; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  header { flex: 0 0 64px; }
+  main { flex: 1; min-height: 0; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><header>Site header</header><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-header.html"), page);
+    const result = await runFloor({ targets: [target("inner-header.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a main beside a sidebar is found as the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  nav { flex: 0 0 120px; }
+  main { flex: 1; min-width: 0; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><nav>Navigation</nav><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-sidebar.html"), page);
+    const result = await runFloor({ targets: [target("inner-sidebar.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
   }, 120_000);
 

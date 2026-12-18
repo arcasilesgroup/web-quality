@@ -558,9 +558,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   /** Clip an extent by every ancestor whose clipping actually reaches this element. */
   const clipByAncestors = (element: Element, extent: Extent): Extent => {
     let out = extent;
-    for (const node of containingAncestors(element)) {
+    for (let node = element.parentElement; node; node = node.parentElement) {
       out = applyClipPath(node, out, extentOf(node.getBoundingClientRect()));
       if (isEmptyExtent(out)) return out;
+    }
+    for (const node of containingAncestors(element)) {
       out = clipToOverflow(node, out);
       if (isEmptyExtent(out)) return out;
     }
@@ -678,9 +680,21 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
     return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
   };
-  const coversViewport = (element: Element): boolean => {
+  const nestedInScroller = (element: Element): boolean => {
+    for (let node = element.parentElement; node && node !== documentElement; node = node.parentElement) {
+      if (scrollsVertically(node)) return true;
+    }
+    return false;
+  };
+  const anchoredToViewport = (element: Element): boolean => {
     const rect = element.getBoundingClientRect();
-    return rect.left <= 0.5 && rect.top <= 0.5 && rect.right >= viewportWidth - 0.5 && rect.bottom >= viewportHeight - 0.5;
+    if (rect.left < -0.5 || rect.top < -0.5 || rect.right > viewportWidth + 0.5 || rect.bottom > viewportHeight + 0.5) return false;
+    const edges =
+      (Math.abs(rect.left) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.top) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.right - viewportWidth) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.bottom - viewportHeight) <= 0.5 ? 1 : 0);
+    return edges >= 2;
   };
   const scrollingRoot = document.scrollingElement ?? documentElement;
   const windowScrolls = scrollingRoot.scrollHeight > scrollingRoot.clientHeight + 1;
@@ -689,9 +703,15 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (scrollsVertically(document.body)) {
       scrollerElement = document.body;
     } else {
+      let largestArea = 0;
       for (const element of document.querySelectorAll("body *")) {
-        if (!coversViewport(element) || !scrollsVertically(element)) continue;
-        if (scrollerElement === null || element.scrollHeight > scrollerElement.scrollHeight) scrollerElement = element;
+        if (!scrollsVertically(element) || nestedInScroller(element) || !anchoredToViewport(element)) continue;
+        const rect = element.getBoundingClientRect();
+        const area = rect.width * rect.height;
+        if (scrollerElement === null || area > largestArea) {
+          scrollerElement = element;
+          largestArea = area;
+        }
       }
     }
   }
