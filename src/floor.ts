@@ -382,13 +382,15 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
   await waitForPaint(page);
 
   // Runs inside the page-level inner scroller are banded against its content, and each
-  // band scrolls that scroller to bring its runs into the capture. Runs outside it (the
-  // window scroller, or a page whose window scrolls) keep the document bands.
+  // band scrolls that scroller to bring its runs into the capture. Runs owned by the
+  // window keep the document bands. Runs inside a nested or non-chosen vertical scroll
+  // container are not banded at all: the pass never scrolls those containers, so their
+  // layout coordinate is not the ground the browser paints them on.
   const windowBands = new Map<number, RunRow[]>();
   const innerBands = new Map<number, RunRow[]>();
   for (const run of data.runs) {
-    if (run.fixed) continue;
-    const inScroller = run.inScroller;
+    if (run.fixed || run.contrastBand === "none") continue;
+    const inScroller = run.contrastBand === "inner";
     const bandHeight = inScroller ? scroller.bandHeight : VIEWPORT_HEIGHT;
     const offset = inScroller ? scroller.contentTop : 0;
     const band = Math.floor((run.box.y - offset) / bandHeight);

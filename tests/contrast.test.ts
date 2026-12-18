@@ -90,7 +90,7 @@ function run(overrides: Partial<RunRow> = {}): RunRow {
     fontSize: 16,
     fontWeight: 400,
     fixed: false,
-    inScroller: false,
+    contrastBand: "window",
     ...overrides,
   };
 }

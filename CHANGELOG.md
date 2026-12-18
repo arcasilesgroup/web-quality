@@ -1,3 +1,21 @@
+# 1.1.2
+
+Released 2026-12-18. Contrast edge cases for page-level inner scrollers.
+
+## Fixed
+
+- **Nested and non-chosen vertical scroll containers are not contrast-measured against unpainted
+  ground.** Runs whose nearest vertical scroll container is a nested scroll container or a
+  non-chosen scroller (for example a partial scroller that does not anchor to viewport edges) are
+  excluded from contrast banding, because the pass scrolls only the window and the chosen
+  page-level scroller. Previously those runs fell into the window bands and could be sampled at
+  their un-scrolled layout coordinate against pixels that were not their ground.
+- **The chosen page-level scroller's own `clip-path`/legacy `clip` no longer drops its scrollable
+  content.** Its direct text now follows the descendant rule: the scroller's own clip moves with
+  its viewport rather than with the content scrolled into view, so it is not applied at collection
+  time. Its cross-axis `overflow: hidden`/`clip` and non-chosen or non-scroller elements' own
+  `clip-path`/legacy `clip` still apply.
+
 # 1.1.1
 
 Released 2026-12-18. Generalized clipping, browser-default colour baselines and inner-scroller
