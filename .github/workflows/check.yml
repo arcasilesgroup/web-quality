@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   # Everything that can be decided from the source: the types, the lint, and the suite
-  # that runs without a browser — including the two contract tests that read the packed
-  # tarball and the release workflow.
+  # that runs without a browser — including the three contract tests that read the packed
+  # tarball, the installed names and the release workflow.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
