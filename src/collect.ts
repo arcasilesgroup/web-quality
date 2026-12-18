@@ -35,8 +35,9 @@ export interface RunRow {
   readonly fontWeight: number;
   /** A pinned element paints over the page and needs its own ground. */
   readonly fixed: boolean;
-  /** Whether this run scrolls with the page-level inner scroller chosen for contrast. */
-  readonly inScroller: boolean;
+  /** Which scroller bands this run for contrast: the window, the chosen page-level inner
+   *  scroller, or none when a nested or non-chosen vertical scroll container owns it. */
+  readonly contrastBand: "window" | "inner" | "none";
 }
 
 export interface OverlapRow {
@@ -583,7 +584,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
   /** The part of an element's own content (its text lines) that is not clipped away. */
   const clipContent = (element: Element, extent: Extent, scroller: Element | null): Extent => {
-    let out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+    // The chosen page-level scroller's own clip-path/legacy clip moves with its viewport,
+    // not with the content its scroll brings into view, so it is ignored for that content
+    // just as clipByAncestors already ignores it for the scroller's descendants.
+    let out = element === scroller ? extent : applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
     if (isEmptyExtent(out)) return out;
     out = clipToOverflow(element, out);
     if (isEmptyExtent(out)) return out;
@@ -744,8 +748,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     }
     return null;
   };
-  const scrollsWith = (element: Element): boolean =>
-    scrollerElement !== null && nearestScrollContainer(element) === scrollerElement;
+  const contrastBandOf = (element: Element): RunRow["contrastBand"] => {
+    const owner = nearestScrollContainer(element);
+    if (owner === null) return "window";
+    return owner === scrollerElement ? "inner" : "none";
+  };
   if (settings.selectionOnly === true) {
     return {
       url: location.href,
@@ -804,7 +811,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       fontSize: Number.parseFloat(style.fontSize),
       fontWeight: Number.parseInt(style.fontWeight, 10) || 400,
       fixed,
-      inScroller: scrollsWith(element),
+      contrastBand: contrastBandOf(element),
     });
   }
 
