@@ -1,6 +1,6 @@
 {
   "name": "@arcasiles/web-quality",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "The web quality floor: measured defects in a rendered page, with numbers and no opinions",
   "license": "Apache-2.0",
   "type": "module",

@@ -1,3 +1,30 @@
+# 1.1.1
+
+Released 2026-12-18. Generalized clipping, browser-default colour baselines and inner-scroller
+contrast.
+
+## Fixed
+
+- **Painted text and boxes respect the browser's clipping model.** Text lines and painted boxes
+  are intersected with the clipping boxes that actually reach them: `overflow: hidden` and
+  `overflow: clip` (and `contain: paint`), `clip-path` basic shapes (`inset`, `circle`, `ellipse`,
+  `polygon`) and legacy `clip` on positioned boxes. A `circle()`/`ellipse()` without a radius now
+  defaults to `closest-side`, `closest-side`/`farthest-side` are resolved per axis on ellipses
+  instead of collapsing a radius to zero, legacy `clip` is ignored on static boxes, and an
+  overflow clip stops at a positioned descendant's containing block so a fixed or absolutely
+  positioned descendant that escapes an overflow ancestor is still collected. A box that scrolls
+  (`overflow: auto`/`scroll`) is not treated as clipping its content.
+- **User-agent-drawn colours are not page palette drift.** The token pass measures the browser's
+  own baseline for unstyled form controls and the UA-painted elements (`option`, `optgroup`,
+  `fieldset`, `hr`, `dialog`, `mark`) in an empty iframe, mirroring the element's `disabled`
+  (including a disabled fieldset), `readonly`, `multiple`, `size` and `open` state and the page's
+  used `color-scheme`. A colour, background or border equal to that baseline is not reported; an
+  authored colour that differs from it is still named.
+- **Contrast bands scroll a page-level inner scroller.** When the document scrolls inside `body`
+  or a viewport-sized `main`/app-shell element instead of the window, the contrast pass discovers
+  that scroller, bands its content and scrolls it per band, mapping each band to the capture
+  coordinates. Off-viewport contrast failures in those layouts are now measured.
+
 # 1.1.0
 
 Released 2026-12-17. `--dir` measures a built folder as a served site.

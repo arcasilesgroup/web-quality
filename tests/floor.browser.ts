@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
 import { openBrowser } from "../src/browser.ts";
-import { collectLayout } from "../src/collect.ts";
+import { collectLayout, type LayoutData } from "../src/collect.ts";
 import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type PageReport } from "../src/types.ts";
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
@@ -1718,4 +1718,185 @@ describe("the built command, on Node", () => {
       rmSync(many, { recursive: true, force: true });
     }
   }, 300_000);
+});
+
+describe("the painted clipping model", () => {
+  const BASE = `<style>
+  body { margin: 0; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .shape { width: 200px; height: 100px; margin: 40px; display: grid; place-items: center; background: #123456; color: #ffffff; }
+  .clip-box { height: 40px; overflow: hidden; }
+  .positioned { position: relative; }
+  .transformed { transform: translateX(0); }
+  .scroll-box { height: 40px; overflow-y: auto; }
+</style>`;
+  let browser: Awaited<ReturnType<typeof openBrowser>>;
+  beforeAll(async () => {
+    browser = await openBrowser();
+  });
+  afterAll(async () => {
+    await browser.close();
+  });
+  const collect = async (page: string): Promise<LayoutData> => {
+    const tab = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    try {
+      await tab.setContent(page);
+      return await tab.evaluate(collectLayout, { colours: true, maxTextRuns: 4000 });
+    } finally {
+      await tab.close();
+    }
+  };
+
+  test("a circle() clip-path without a radius defaults to closest-side, not zero", async () => {
+    const data = await collect(`${BASE}<div class="shape" style="clip-path: circle()">Circle text</div>`);
+    expect(data.runs.map((run) => run.text)).toContain("Circle text");
+    expect(data.colours.map((colour) => colour.hex)).toContain("#123456");
+  });
+
+  test("ellipse() resolves closest-side and farthest-side on each axis", async () => {
+    const page = `${BASE}
+      <div class="shape" style="clip-path: ellipse(20px closest-side); position: relative">
+        <span>Ellipse centre</span><span style="position: absolute; left: -300px; top: 40px">Outside ellipse</span>
+      </div>
+      <div class="shape" style="clip-path: ellipse(closest-side 20px)">Ellipse second axis</div>
+      <div class="shape" style="clip-path: ellipse(closest-side farthest-side)">Ellipse full extent</div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).toContain("Ellipse centre");
+    expect(texts).toContain("Ellipse second axis");
+    expect(texts).toContain("Ellipse full extent");
+    expect(texts).not.toContain("Outside ellipse");
+  });
+
+  test("legacy clip applies only to positioned boxes", async () => {
+    const page = `${BASE}
+      <div style="clip: rect(0 0 0 0); background: #123456; width: 300px">Static clipped text</div>
+      <div style="position: absolute; top: 200px; left: 0; clip: rect(0 0 0 0); background: #654321; width: 300px">Positioned clipped text</div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    const colours = data.colours.map((colour) => colour.hex);
+    expect(texts).toContain("Static clipped text");
+    expect(texts).not.toContain("Positioned clipped text");
+    expect(colours).toContain("#123456");
+    expect(colours).not.toContain("#654321");
+  });
+
+  test("an overflow clip stops at the containing block of a positioned descendant", async () => {
+    const page = `${BASE}
+      <div class="clip-box"><div style="position: fixed; top: 300px; left: 10px">Fixed escapes</div></div>
+      <div class="clip-box"><div style="position: absolute; top: 300px; left: 10px">Absolute escapes</div></div>
+      <div class="clip-box"><p style="margin: 100px 0 0">In-flow clipped</p></div>
+      <div class="clip-box positioned"><div style="position: absolute; top: 300px; left: 10px">Absolute clipped</div></div>
+      <div class="clip-box transformed"><div style="position: fixed; top: 300px; left: 10px">Fixed clipped by transform</div></div>
+      <div class="scroll-box"><p style="margin: 100px 0 0">Scrollable content</p></div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).toContain("Fixed escapes");
+    expect(texts).toContain("Absolute escapes");
+    expect(texts).not.toContain("In-flow clipped");
+    expect(texts).not.toContain("Absolute clipped");
+    expect(texts).not.toContain("Fixed clipped by transform");
+    expect(texts).toContain("Scrollable content");
+  });
+});
+
+describe("links inside an aria-hidden wrapper", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }</style></head>
+<body>
+  <main id="top"><p>Read <a href="#top">the method</a>.</p></main>
+  <div aria-hidden="true"><a href="#wrapper-missing">Label</a></div>
+  <a aria-hidden="true" href="#own-hidden">Hidden</a>
+</body>
+</html>`;
+
+  test("a broken link inside an aria-hidden wrapper is still reported, while an aria-hidden link itself is skipped", async () => {
+    writeFileSync(join(root, "aria-hidden-links.html"), PAGE);
+    const result = await runFloor({ targets: [target("aria-hidden-links.html")], widths: [390], checks: ["links"] });
+    const messages = result.findings.map((finding) => finding.message).join("\n");
+    expect(messages).toContain('links to "#wrapper-missing"');
+    expect(messages).not.toContain('"#own-hidden"');
+  }, 60_000);
+});
+
+describe("colours the browser draws for unstyled elements", () => {
+  const STYLES = `body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 16px/1.5 system-ui, sans-serif; }`;
+  const tokens = ["#ffffff", "#272727"];
+
+  test("user-agent defaults on controls and UA-painted elements are not palette drift", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${STYLES}</style></head><body>
+      <fieldset disabled><input><button type="button">Go</button></fieldset>
+      <input disabled><input readonly>
+      <select multiple><option>One</option></select>
+      <select size="2"><option>Two</option></select>
+      <hr><fieldset><legend>Group</legend></fieldset>
+      <dialog open>Dialog</dialog><mark>Mark</mark><textarea>Text</textarea>
+    </body></html>`;
+    writeFileSync(join(root, "ua-defaults.html"), page);
+    const result = await runFloor({ targets: [target("ua-defaults.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("the probe follows the page's used colour scheme", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>:root { color-scheme: dark; } ${STYLES}</style></head><body>
+      <input><button type="button">Go</button>
+    </body></html>`;
+    writeFileSync(join(root, "ua-dark.html"), page);
+    const result = await runFloor({ targets: [target("ua-dark.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("an authored colour that differs from the UA default is still reported", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${STYLES}</style></head><body>
+      <hr style="border-color: #123456"><button type="button" style="background: #123456">Brand</button>
+    </body></html>`;
+    writeFileSync(join(root, "ua-drift.html"), page);
+    const result = await runFloor({ targets: [target("ua-drift.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 120_000);
+});
+
+describe("contrast inside a page-level inner scroller", () => {
+  const innerScrollerPage = (layout: string, faint: boolean): string => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  ${layout}
+  body { background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .spacer { height: 2000px; }
+  .faint { color: ${faint ? "#dddddd" : "#1a1a1a"}; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint" style="padding: 24px">Below the fold ${faint ? "faint" : "readable"} text.</p>
+</main></body>
+</html>`;
+
+  test("a body inner scroller is scrolled per band, so off-viewport contrast is measured", async () => {
+    writeFileSync(
+      join(root, "inner-body.html"),
+      innerScrollerPage("html { overflow-x: hidden; } body { overflow-y: auto; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-body.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("an app-shell main inner scroller is scrolled per band, so off-viewport contrast is measured", async () => {
+    writeFileSync(
+      join(root, "inner-main.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-main.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("readable text inside an inner scroller reports nothing", async () => {
+    writeFileSync(
+      join(root, "inner-clean.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", false),
+    );
+    const result = await runFloor({ targets: [target("inner-clean.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
 });
