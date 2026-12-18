@@ -1847,7 +1847,7 @@ describe("the painted clipping model", () => {
   });
 
   test("a scrollable element's own clip-path clips its text and colours together", async () => {
-    const page = `${BASE}<style>.own-clip::after { content: \"\"; display: block; height: 2000px; }</style>
+    const page = `${BASE}<style>.own-clip::after { content: ""; display: block; height: 2000px; }</style>
       <div class="own-clip" style="position: absolute; top: 0; left: 0; width: 390px; height: 900px; overflow-y: auto; clip-path: inset(50%); background: #123456; color: #0a5c3e">Own clipped text</div>`;
     const data = await collect(page);
     expect(data.runs.map((run) => run.text)).not.toContain("Own clipped text");
