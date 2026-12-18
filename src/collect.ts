@@ -715,6 +715,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       }
     }
   }
+  if (scrollerElement !== null) {
+    if (scrollerElement instanceof HTMLElement) scrollerElement.style.setProperty("scroll-behavior", "auto", "important");
+    scrollerElement.scrollTop = 0;
+  }
   (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller = scrollerElement;
   const scroller: ScrollBox =
     scrollerElement === null

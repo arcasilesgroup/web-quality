@@ -264,6 +264,12 @@ async function scrollBandAndWait(page: Page, inner: boolean, top: number): Promi
   return page.evaluate(async ([useInner, target]) => {
     const stored = (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller;
     const scroller = useInner && stored ? stored : null;
+    const instant = (element: Element | null | undefined): void => {
+      if (element instanceof HTMLElement) element.style.setProperty("scroll-behavior", "auto", "important");
+    };
+    instant(document.documentElement);
+    instant(document.body);
+    instant(stored);
     if (scroller) {
       window.scrollTo(0, 0);
       scroller.scrollTop = target;
@@ -281,12 +287,68 @@ async function scrollBandAndWait(page: Page, inner: boolean, top: number): Promi
 /** Walk the page once, so a reveal-on-scroll section is measured after it revealed. */
 async function walk(page: Page): Promise<void> {
   await page.evaluate(async () => {
+    const instant = (element: Element | null): void => {
+      if (element instanceof HTMLElement) element.style.setProperty("scroll-behavior", "auto", "important");
+    };
+    instant(document.documentElement);
+    instant(document.body);
+    const scrollsVertically = (element: Element): boolean => {
+      const overflow = getComputedStyle(element).overflowY;
+      if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
+      return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
+    };
+    const nestedInScroller = (element: Element): boolean => {
+      for (let node = element.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+        if (scrollsVertically(node)) return true;
+      }
+      return false;
+    };
+    const anchoredToViewport = (element: Element): boolean => {
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = window.innerHeight;
+      const rect = element.getBoundingClientRect();
+      if (rect.left < -0.5 || rect.top < -0.5 || rect.right > viewportWidth + 0.5 || rect.bottom > viewportHeight + 0.5) return false;
+      const edges =
+        (Math.abs(rect.left) <= 0.5 ? 1 : 0) +
+        (Math.abs(rect.top) <= 0.5 ? 1 : 0) +
+        (Math.abs(rect.right - viewportWidth) <= 0.5 ? 1 : 0) +
+        (Math.abs(rect.bottom - viewportHeight) <= 0.5 ? 1 : 0);
+      return edges >= 2;
+    };
+    const root = document.scrollingElement ?? document.documentElement;
+    const windowScrolls = root.scrollHeight > root.clientHeight + 1;
+    let scroller: Element | null = null;
+    if (!windowScrolls) {
+      if (scrollsVertically(document.body)) {
+        scroller = document.body;
+      } else {
+        let largestArea = 0;
+        for (const element of document.querySelectorAll("body *")) {
+          if (!scrollsVertically(element) || nestedInScroller(element) || !anchoredToViewport(element)) continue;
+          const rect = element.getBoundingClientRect();
+          const area = rect.width * rect.height;
+          if (scroller === null || area > largestArea) {
+            scroller = element;
+            largestArea = area;
+          }
+        }
+      }
+    }
+    instant(scroller);
     const step = 400;
     for (let y = 0; y < document.body.scrollHeight; y += step) {
       window.scrollTo(0, y);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     window.scrollTo(0, 0);
+    if (scroller) {
+      const height = scroller.scrollHeight;
+      for (let y = 0; y < height; y += step) {
+        scroller.scrollTop = y;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      scroller.scrollTop = 0;
+    }
     await new Promise((resolve) => setTimeout(resolve, 150));
   });
 }

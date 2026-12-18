@@ -2026,4 +2026,96 @@ describe("contrast inside a page-level inner scroller", () => {
     const result = await runFloor({ targets: [target("inner-outside.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings).toEqual([]);
   }, 120_000);
+
+  test("a smooth-scrolling inner scroller is measured at the band it reports", async () => {
+    writeFileSync(
+      join(root, "inner-smooth.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; scroll-behavior: smooth; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-smooth.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("walking reveals content below the fold of an inner scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .reveal { opacity: 0; }
+  .reveal.shown { opacity: 1; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="reveal faint">Below the fold faint text.</p>
+</main>
+<script>
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) entry.target.classList.add("shown");
+    }
+  });
+  observer.observe(document.querySelector(".reveal"));
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-reveal.html"), page);
+    const result = await runFloor({ targets: [target("inner-reveal.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+});
+
+describe("collecting an inner scroller that starts scrolled", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; scroll-behavior: smooth; }
+  .spacer { height: 2000px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p style="padding: 24px">Below the fold readable text.</p>
+</main></body>
+</html>`;
+  let browser: Awaited<ReturnType<typeof openBrowser>>;
+  beforeAll(async () => {
+    browser = await openBrowser();
+  });
+  afterAll(async () => {
+    await browser.close();
+  });
+  const collectAt = async (scrollTop: number): Promise<LayoutData> => {
+    const tab = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    try {
+      await tab.setContent(PAGE);
+      if (scrollTop > 0) {
+        await tab.evaluate((top) => {
+          const main = document.querySelector("main");
+          if (!(main instanceof HTMLElement)) return;
+          main.style.setProperty("scroll-behavior", "auto", "important");
+          main.scrollTop = top;
+          main.style.removeProperty("scroll-behavior");
+        }, scrollTop);
+      }
+      return await tab.evaluate(collectLayout, { colours: false, maxTextRuns: 4000 });
+    } finally {
+      await tab.close();
+    }
+  };
+
+  test("records the same content coordinates as when the scroller sits at the top", async () => {
+    const atTop = await collectAt(0);
+    const scrolled = await collectAt(500);
+    expect(scrolled.scroller).toEqual(atTop.scroller);
+    expect(scrolled.runs.map((run) => ({ text: run.text, box: run.box, inScroller: run.inScroller }))).toEqual(
+      atTop.runs.map((run) => ({ text: run.text, box: run.box, inScroller: run.inScroller })),
+    );
+  }, 60_000);
 });
