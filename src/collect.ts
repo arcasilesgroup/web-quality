@@ -35,6 +35,8 @@ export interface RunRow {
   readonly fontWeight: number;
   /** A pinned element paints over the page and needs its own ground. */
   readonly fixed: boolean;
+  /** Whether this run scrolls with the page-level inner scroller chosen for contrast. */
+  readonly inScroller: boolean;
 }
 
 export interface OverlapRow {
@@ -83,10 +85,23 @@ export interface PaintedColour {
   readonly alpha: number;
 }
 
+/** The page's scrolling container: the window, or a page-level inner scroller. */
+export interface ScrollBox {
+  readonly inner: boolean;
+  /** Document Y where the scroller's own visible content starts. */
+  readonly contentTop: number;
+  /** Height of one capture band inside the scroller. */
+  readonly bandHeight: number;
+  /** Height of the scroller's whole scrollable content. */
+  readonly scrollHeight: number;
+}
+
 export interface LayoutData {
   readonly url: string;
   readonly viewportWidth: number;
   readonly scrollWidth: number;
+  /** The scroller the contrast pass bands and scrolls. */
+  readonly scroller: ScrollBox;
   readonly runs: readonly RunRow[];
   /** Text runs the ceiling left out of `runs`, and so out of every pass that reads it. */
   readonly unmeasuredRuns: number;
@@ -105,6 +120,8 @@ export interface CollectSettings {
   readonly colours: boolean;
   /** The most runs of text to store: what the pairwise overlap scan pays for, bounded. */
   readonly maxTextRuns: number;
+  /** Resolve the page-level scroller only, returning empty measurements. */
+  readonly selectionOnly?: boolean;
 }
 
 /** The measurement pass for one page: what the browser actually laid out and painted. */
@@ -245,7 +262,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (rect.width <= 1 && rect.height <= 1) {
       const style = styleOf(element);
       const clipsVolume = style.overflowX !== "visible" || style.overflowY !== "visible";
-      const clipsShape = style.clip !== "auto" || style.clipPath !== "none";
+      // Legacy `clip` only applies to absolutely positioned boxes; a static box declaring
+      // `clip: rect(0 0 0 0)` is still painted.
+      const positioned = style.position === "absolute" || style.position === "fixed";
+      const clipsShape = style.clipPath !== "none" || (positioned && style.clip !== "auto");
       if (clipsVolume || clipsShape) hidden = true;
     }
     if (!hidden && element.parentElement !== null) hidden = isVisuallyHiddenPattern(element.parentElement);
@@ -276,6 +296,306 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (style.display === "none" || style.visibility === "hidden") return false;
     const box = element.getBoundingClientRect();
     return box.width > 1 && box.height > 1;
+  };
+
+  /* clipping ------------------------------------------------------------ */
+  // A box that hides its overflow or draws a clip-path hides what its descendants paint
+  // outside the shape. The walk stops at the element's containing block: an absolutely
+  // positioned box inside a non-positioned overflow box paints outside it, and a fixed box
+  // escapes every ancestor unless one establishes its containing block.
+  interface Extent {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  }
+  const extentOf = (rect: DOMRect): Extent => ({
+    left: rect.left + scrollX,
+    top: rect.top + scrollY,
+    right: rect.right + scrollX,
+    bottom: rect.bottom + scrollY,
+  });
+  const intersect = (first: Extent, second: Extent): Extent => ({
+    left: Math.max(first.left, second.left),
+    top: Math.max(first.top, second.top),
+    right: Math.min(first.right, second.right),
+    bottom: Math.min(first.bottom, second.bottom),
+  });
+  const isEmptyExtent = (extent: Extent): boolean => extent.right - extent.left <= 1 || extent.bottom - extent.top <= 1;
+
+  /** Lengths and percentages as the browser resolved them; an unrecognised token is null. */
+  const parseLength = (token: string, basis: number): number | null => {
+    const text = token.trim();
+    if (text === "") return null;
+    if (text.endsWith("%")) {
+      const number = Number.parseFloat(text);
+      return Number.isFinite(number) ? (number / 100) * basis : null;
+    }
+    const number = Number.parseFloat(text);
+    return Number.isFinite(number) ? number : null;
+  };
+
+  /** Legacy `clip: rect(t, r, b, l)` clips only positioned boxes. */
+  const legacyClip = (element: Element, extent: Extent, box: Extent): Extent => {
+    const style = styleOf(element);
+    if (style.position !== "absolute" && style.position !== "fixed") return extent;
+    const clip = style.clip.trim();
+    if (clip === "" || clip === "auto") return extent;
+    const match = /^rect\(([^)]+)\)$/.exec(clip);
+    if (!match?.[1]) return extent;
+    const parts = match[1].split(/[\s,]+/).filter(Boolean);
+    if (parts.length !== 4) return extent;
+    const width = box.right - box.left;
+    const height = box.bottom - box.top;
+    const edge = (token: string | undefined, basis: number, auto: number): number | null => {
+      if (token === undefined) return null;
+      if (token === "auto") return auto;
+      return parseLength(token, basis);
+    };
+    const top = edge(parts[0], height, 0);
+    const right = edge(parts[1], width, width);
+    const bottom = edge(parts[2], height, height);
+    const left = edge(parts[3], width, 0);
+    if (top === null || right === null || bottom === null || left === null) return extent;
+    return intersect(extent, { left: box.left + left, top: box.top + top, right: box.left + right, bottom: box.top + bottom });
+  };
+
+  /** One axis of a `<position>` inside `at ...`: a keyword or a resolved length. */
+  const positionLength = (token: string | undefined, basis: number, near: string, far: string): number | null => {
+    if (token === undefined) return basis / 2;
+    if (token === near) return 0;
+    if (token === far) return basis;
+    if (token === "center") return basis / 2;
+    return parseLength(token, basis);
+  };
+
+  const parseShapePosition = (tokens: readonly string[], width: number, height: number): { readonly x: number; readonly y: number } => {
+    if (tokens.length === 0) return { x: width / 2, y: height / 2 };
+    const first = tokens[0] ?? "center";
+    if (tokens.length === 1) {
+      if (first === "top") return { x: width / 2, y: 0 };
+      if (first === "bottom") return { x: width / 2, y: height };
+      if (first === "left") return { x: 0, y: height / 2 };
+      if (first === "right") return { x: width, y: height / 2 };
+      return { x: positionLength(first, width, "left", "right") ?? width / 2, y: height / 2 };
+    }
+    const second = tokens[1] ?? "center";
+    const verticalFirst = first === "top" || first === "bottom";
+    const horizontalSecond = second === "left" || second === "right";
+    const xToken = verticalFirst && horizontalSecond ? second : first;
+    const yToken = verticalFirst && horizontalSecond ? first : second;
+    return {
+      x: positionLength(xToken, width, "left", "right") ?? width / 2,
+      y: positionLength(yToken, height, "top", "bottom") ?? height / 2,
+    };
+  };
+
+  /** A circle/ellipse radius token: closest-side and farthest-side are measured from the centre. */
+  const shapeRadius = (token: string | undefined, basis: number, near: number, far: number): number | null => {
+    if (token === undefined || token === "closest-side") return near;
+    if (token === "farthest-side") return far;
+    return parseLength(token, basis);
+  };
+
+  /** The element's own legacy clip and clip-path, applied to an extent in document space. */
+  const applyClipPath = (element: Element, extent: Extent, box: Extent): Extent => {
+    let out = legacyClip(element, extent, box);
+    if (isEmptyExtent(out)) return out;
+    const clipPath = styleOf(element).clipPath.trim();
+    const open = clipPath.indexOf("(");
+    if (clipPath === "" || clipPath === "none" || open < 0) return out;
+    const name = clipPath.slice(0, open).trim().toLowerCase();
+    const inner = clipPath.slice(open + 1, clipPath.lastIndexOf(")")).trim();
+    const width = box.right - box.left;
+    const height = box.bottom - box.top;
+    if (name === "inset") {
+      const withoutRound = inner.replace(/\bround\b[\s\S]*$/, "").trim();
+      const raw = withoutRound.split(/\s+/).filter(Boolean);
+      const topRaw = raw[0];
+      const rightRaw = raw[1] ?? topRaw;
+      const bottomRaw = raw[2] ?? topRaw;
+      const leftRaw = raw[3] ?? rightRaw;
+      if (topRaw === undefined || rightRaw === undefined || bottomRaw === undefined || leftRaw === undefined) return out;
+      const top = parseLength(topRaw, height);
+      const right = parseLength(rightRaw, width);
+      const bottom = parseLength(bottomRaw, height);
+      const left = parseLength(leftRaw, width);
+      if (top === null || right === null || bottom === null || left === null) return out;
+      return intersect(out, { left: box.left + left, top: box.top + top, right: box.right - right, bottom: box.bottom - bottom });
+    }
+    if (name === "circle" || name === "ellipse") {
+      const [radiusPart = "", positionPart] = inner.split(/\bat\b/);
+      const radii = radiusPart.trim().split(/\s+/).filter(Boolean);
+      const centre = parseShapePosition((positionPart ?? "").trim().split(/\s+/).filter(Boolean), width, height);
+      const centreX = box.left + centre.x;
+      const centreY = box.top + centre.y;
+      const nearX = Math.min(centre.x, width - centre.x);
+      const farX = Math.max(centre.x, width - centre.x);
+      const nearY = Math.min(centre.y, height - centre.y);
+      const farY = Math.max(centre.y, height - centre.y);
+      if (name === "circle") {
+        const radius = shapeRadius(radii[0], Math.hypot(width, height) / Math.SQRT2, Math.min(nearX, nearY), Math.max(farX, farY));
+        if (radius === null) return out;
+        return intersect(out, {
+          left: centreX - radius,
+          top: centreY - radius,
+          right: centreX + radius,
+          bottom: centreY + radius,
+        });
+      }
+      const radiusX = shapeRadius(radii[0], width, nearX, farX);
+      const radiusY = shapeRadius(radii[1] ?? radii[0], height, nearY, farY);
+      if (radiusX === null || radiusY === null) return out;
+      return intersect(out, {
+        left: centreX - radiusX,
+        top: centreY - radiusY,
+        right: centreX + radiusX,
+        bottom: centreY + radiusY,
+      });
+    }
+    if (name === "polygon") {
+      const body = inner.replace(/^(nonzero|evenodd)\s*/, "");
+      const points = body.split(",").map((point) => point.trim().split(/\s+/).filter(Boolean));
+      let left = Number.POSITIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      for (const pair of points) {
+        if (pair.length < 2) continue;
+        const x = parseLength(pair[0] ?? "", width);
+        const y = parseLength(pair[1] ?? "", height);
+        if (x === null || y === null) continue;
+        left = Math.min(left, box.left + x);
+        top = Math.min(top, box.top + y);
+        right = Math.max(right, box.left + x);
+        bottom = Math.max(bottom, box.top + y);
+      }
+      if (Number.isFinite(left) && Number.isFinite(top) && Number.isFinite(right) && Number.isFinite(bottom)) {
+        return intersect(out, { left, top, right, bottom });
+      }
+    }
+    return out;
+  };
+
+  const rootPropagatesBodyOverflow = (): boolean => {
+    const root = styleOf(documentElement);
+    return root.overflowX === "visible" && root.overflowY === "visible";
+  };
+
+  /** Overflow that hides content rather than letting a reader scroll to it. */
+  const clipsOverflow = (element: Element): { readonly x: boolean; readonly y: boolean } => {
+    if (element === documentElement) return { x: false, y: false };
+    if (element === document.body && rootPropagatesBodyOverflow()) return { x: false, y: false };
+    const style = styleOf(element);
+    const clips = (value: string): boolean => value === "hidden" || value === "clip";
+    let x = clips(style.overflowX);
+    let y = clips(style.overflowY);
+    if (/\b(paint|content|strict)\b/.test(style.contain)) {
+      x = true;
+      y = true;
+    }
+    return { x, y };
+  };
+
+  const contentBox = (element: Element): Extent => {
+    const rect = element.getBoundingClientRect();
+    const width = element.clientWidth > 0 ? element.clientWidth : rect.width;
+    const height = element.clientHeight > 0 ? element.clientHeight : rect.height;
+    const left = rect.left + element.clientLeft;
+    const top = rect.top + element.clientTop;
+    return { left: left + scrollX, top: top + scrollY, right: left + width + scrollX, bottom: top + height + scrollY };
+  };
+
+  const clipToOverflow = (element: Element, extent: Extent): Extent => {
+    const clip = clipsOverflow(element);
+    if (!clip.x && !clip.y) return extent;
+    const inner = contentBox(element);
+    return {
+      left: clip.x ? Math.max(extent.left, inner.left) : extent.left,
+      right: clip.x ? Math.min(extent.right, inner.right) : extent.right,
+      top: clip.y ? Math.max(extent.top, inner.top) : extent.top,
+      bottom: clip.y ? Math.min(extent.bottom, inner.bottom) : extent.bottom,
+    };
+  };
+
+  /** An ancestor that makes a fixed-position descendant position and clip against itself. */
+  const establishesFixedContainingBlock = (element: Element): boolean => {
+    const style = styleOf(element);
+    if (style.transform !== "none" && style.transform !== "") return true;
+    if (style.perspective !== "none" && style.perspective !== "") return true;
+    if (style.filter !== "none" && style.filter !== "") return true;
+    const backdrop = style.getPropertyValue("backdrop-filter");
+    if (backdrop !== "" && backdrop !== "none") return true;
+    if (/\b(paint|layout|strict|content)\b/.test(style.contain)) return true;
+    return /\b(transform|perspective|filter|backdrop-filter|contain)\b/.test(style.willChange);
+  };
+
+  /** The element that is this positioned box's containing block, or null for the viewport. */
+  const containingBlockOf = (element: Element): Element | null => {
+    const position = styleOf(element).position;
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (position === "fixed") {
+        if (establishesFixedContainingBlock(node)) return node;
+        continue;
+      }
+      if (styleOf(node).position !== "static" || establishesFixedContainingBlock(node)) return node;
+    }
+    return null;
+  };
+
+  let scrollerElement: Element | null = null;
+
+  const scrollsVertically = (element: Element): boolean => {
+    const overflow = styleOf(element).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll" && overflow !== "overlay") return false;
+    return element.clientHeight > 0 && element.scrollHeight > element.clientHeight + 1;
+  };
+
+  /** Every ancestor whose clipping and scrolling reaches this element, nearest first. */
+  const containingAncestors = (element: Element): Element[] => {
+    const chain: Element[] = [];
+    let current: Element | null = element;
+    while (current !== null) {
+      const position: string = styleOf(current).position;
+      const node: Element | null = position === "absolute" || position === "fixed" ? containingBlockOf(current) : current.parentElement;
+      if (node === null) break;
+      chain.push(node);
+      current = node;
+    }
+    return chain;
+  };
+
+  /** Clip an extent by every ancestor whose clipping actually reaches this element. */
+  const clipByAncestors = (element: Element, extent: Extent, scroller: Element | null): Extent => {
+    let out = extent;
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      if (node === scroller) break;
+      out = applyClipPath(node, out, extentOf(node.getBoundingClientRect()));
+      if (isEmptyExtent(out)) return out;
+    }
+    for (const node of containingAncestors(element)) {
+      out = clipToOverflow(node, out);
+      if (isEmptyExtent(out)) return out;
+      if (node === scroller) return out;
+    }
+    return out;
+  };
+
+  /** The part of an element's own content (its text lines) that is not clipped away. */
+  const clipContent = (element: Element, extent: Extent, scroller: Element | null): Extent => {
+    let out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+    if (isEmptyExtent(out)) return out;
+    out = clipToOverflow(element, out);
+    if (isEmptyExtent(out)) return out;
+    if (element === scroller) return out;
+    return clipByAncestors(element, out, scroller);
+  };
+
+  /** The part of an element's own box (background and border) that is not clipped away. */
+  const paintedExtent = (element: Element, extent: Extent, scroller: Element | null): Extent => {
+    const out = applyClipPath(element, extent, extentOf(element.getBoundingClientRect()));
+    if (isEmptyExtent(out)) return out;
+    return clipByAncestors(element, out, scroller);
   };
 
   /**
@@ -345,13 +665,18 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       let lineIndex = 0;
       for (const line of range.getClientRects()) {
         if (line.width > 3 && line.height > 3) {
-          lines.push({
-            x: line.left + scrollX,
-            y: line.top + scrollY,
-            w: line.width,
-            h: line.height,
-            run: `${nodeIndex}:${lineIndex}`,
-          });
+          const raw: Extent = {
+            left: line.left + scrollX,
+            top: line.top + scrollY,
+            right: line.right + scrollX,
+            bottom: line.bottom + scrollY,
+          };
+          const visible = clipContent(element, raw, scrollerElement);
+          const width = visible.right - visible.left;
+          const height = visible.bottom - visible.top;
+          if (width > 1 && height > 1) {
+            lines.push({ x: visible.left, y: visible.top, w: width, h: height, run: `${nodeIndex}:${lineIndex}` });
+          }
         }
         lineIndex += 1;
       }
@@ -360,6 +685,84 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   };
 
   const walkedElements: Element[] = [document.body, ...document.querySelectorAll("body *")];
+
+  /* scrolling ------------------------------------------------------------ */
+  const viewportHeight = window.innerHeight;
+  const nestedInScroller = (element: Element): boolean => {
+    for (let node = element.parentElement; node && node !== documentElement; node = node.parentElement) {
+      if (scrollsVertically(node)) return true;
+    }
+    return false;
+  };
+  const anchoredToViewport = (element: Element): boolean => {
+    const rect = element.getBoundingClientRect();
+    if (rect.left < -0.5 || rect.top < -0.5 || rect.right > viewportWidth + 0.5 || rect.bottom > viewportHeight + 0.5) return false;
+    const edges =
+      (Math.abs(rect.left) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.top) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.right - viewportWidth) <= 0.5 ? 1 : 0) +
+      (Math.abs(rect.bottom - viewportHeight) <= 0.5 ? 1 : 0);
+    return edges >= 2;
+  };
+  const scrollingRoot = document.scrollingElement ?? documentElement;
+  const windowScrolls = scrollingRoot.scrollHeight > scrollingRoot.clientHeight + 1;
+  const windowState = window as unknown as { __webFloorScroller?: Element | null };
+  if (!windowScrolls) {
+    if (scrollsVertically(document.body)) {
+      scrollerElement = document.body;
+    } else {
+      let largestArea = 0;
+      for (const element of document.querySelectorAll("body *")) {
+        if (!scrollsVertically(element) || nestedInScroller(element) || !anchoredToViewport(element)) continue;
+        const rect = element.getBoundingClientRect();
+        const area = rect.width * rect.height;
+        if (scrollerElement === null || area > largestArea) {
+          scrollerElement = element;
+          largestArea = area;
+        }
+      }
+    }
+  }
+  if (scrollerElement !== null) {
+    if (scrollerElement instanceof HTMLElement) scrollerElement.style.setProperty("scroll-behavior", "auto", "important");
+    scrollerElement.scrollTop = 0;
+  }
+  windowState.__webFloorScroller = scrollerElement;
+  const scroller: ScrollBox =
+    scrollerElement === null
+      ? { inner: false, contentTop: 0, bandHeight: viewportHeight, scrollHeight: scrollingRoot.scrollHeight }
+      : {
+          inner: true,
+          contentTop: scrollerElement.getBoundingClientRect().top + scrollY + scrollerElement.clientTop,
+          bandHeight: Math.max(1, Math.min(viewportHeight, scrollerElement.clientHeight)),
+          scrollHeight: scrollerElement.scrollHeight,
+        };
+  const nearestScrollContainer = (element: Element): Element | null => {
+    if (scrollsVertically(element)) return element;
+    for (const node of containingAncestors(element)) {
+      if (scrollsVertically(node)) return node;
+    }
+    return null;
+  };
+  const scrollsWith = (element: Element): boolean =>
+    scrollerElement !== null && nearestScrollContainer(element) === scrollerElement;
+  if (settings.selectionOnly === true) {
+    return {
+      url: location.href,
+      viewportWidth,
+      scrollWidth: documentElement.scrollWidth,
+      scroller,
+      runs: [],
+      unmeasuredRuns: 0,
+      overlaps: [],
+      smallTargets: [],
+      misalignedRows: [],
+      clipped: [],
+      links: [],
+      ids: [],
+      colours: [],
+    };
+  }
 
   const runs: RunRow[] = [];
   let unmeasuredRuns = 0;
@@ -401,6 +804,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       fontSize: Number.parseFloat(style.fontSize),
       fontWeight: Number.parseInt(style.fontWeight, 10) || 400,
       fixed,
+      inScroller: scrollsWith(element),
     });
   }
 
@@ -641,34 +1045,125 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
   /* painted colours ------------------------------------------------------ */
   // Only when a tokens file is configured: the palette the page paints, as the browser
-  // resolved it, so a colour outside the tokens can be named exactly. Hidden and
-  // visually-hidden subtrees are not paint, an element's own aria-hidden skips it, and an
-  // unpainted border is not a colour the page paints.
+  // resolved it, so a colour outside the tokens can be named exactly. Hidden, clipped and
+  // visually-hidden subtrees are not paint, an element's own aria-hidden skips it, an
+  // unpainted border is not a colour the page paints, and a colour the browser drew for an
+  // unstyled element is the browser's palette rather than the page's.
   const colours: PaintedColour[] = [];
   if (settings.colours) {
-    const seen = new Set<string>();
+    interface UserAgentDefault {
+      readonly color: string;
+      readonly backgroundColor: string;
+      readonly borderColors: readonly [string, string, string, string];
+      readonly borderWidths: readonly [number, number, number, number];
+      readonly borderStyles: readonly [string, string, string, string];
+    }
+    // Elements the browser paints itself when the page leaves them alone. The baseline is
+    // measured in an empty iframe with no page stylesheet, mirroring the element's state
+    // attributes and used colour scheme so the same user-agent rules apply.
+    const UA_PAINTED = new Set(["INPUT", "TEXTAREA", "SELECT", "OPTION", "OPTGROUP", "BUTTON", "FIELDSET", "HR", "DIALOG", "MARK"]);
+    const defaultCache = new Map<string, UserAgentDefault | null>();
+    let probeFrame: HTMLIFrameElement | null = null;
+    let probeDocument: Document | null = null;
+    let probeWindow: Window | null = null;
+    const userAgentDefault = (element: Element, style: CSSStyleDeclaration): UserAgentDefault | null => {
+      const tag = element.tagName;
+      if (!UA_PAINTED.has(tag)) return null;
+      const type = tag === "INPUT" ? (element.getAttribute("type") ?? "text").toLowerCase() : "";
+      // `:disabled` inherits from a disabled fieldset, which the attribute alone misses.
+      const disabled = element.matches(":disabled");
+      const readOnly = (tag === "INPUT" || tag === "TEXTAREA") && element.hasAttribute("readonly");
+      const multiple = tag === "SELECT" && element.hasAttribute("multiple");
+      const size = tag === "SELECT" ? (element.getAttribute("size") ?? "") : "";
+      const open = tag === "DIALOG" && element.hasAttribute("open");
+      const colorScheme = style.getPropertyValue("color-scheme") || "normal";
+      const key = [tag, type, disabled ? "disabled" : "", readOnly ? "readonly" : "", multiple ? "multiple" : "", size, open ? "open" : "", colorScheme].join("|");
+      if (defaultCache.has(key)) return defaultCache.get(key) ?? null;
+      if (!probeDocument) {
+        probeFrame = document.createElement("iframe");
+        probeFrame.setAttribute("aria-hidden", "true");
+        probeFrame.style.cssText = "position:absolute;left:-99999px;top:0;width:1px;height:1px;border:0;visibility:hidden";
+        documentElement.append(probeFrame);
+        probeDocument = probeFrame.contentDocument;
+        probeWindow = probeFrame.contentWindow;
+        if (probeDocument) {
+          probeDocument.open();
+          probeDocument.write("<!doctype html><html><body></body></html>");
+          probeDocument.close();
+        }
+      }
+      if (!probeDocument || !probeWindow) {
+        defaultCache.set(key, null);
+        return null;
+      }
+      probeDocument.documentElement.style.setProperty("color-scheme", colorScheme);
+      const probe = probeDocument.createElement(tag);
+      if (tag === "INPUT" && type !== "") probe.setAttribute("type", type);
+      if (disabled) probe.setAttribute("disabled", "");
+      if (readOnly) probe.setAttribute("readonly", "");
+      if (multiple) probe.setAttribute("multiple", "");
+      if (size !== "") probe.setAttribute("size", size);
+      if (open) probe.setAttribute("open", "");
+      probeDocument.body.append(probe);
+      const computed = probeWindow.getComputedStyle(probe);
+      const value: UserAgentDefault = {
+        color: computed.color,
+        backgroundColor: computed.backgroundColor,
+        borderColors: [computed.borderTopColor, computed.borderRightColor, computed.borderBottomColor, computed.borderLeftColor],
+        borderWidths: [
+          Number.parseFloat(computed.borderTopWidth) || 0,
+          Number.parseFloat(computed.borderRightWidth) || 0,
+          Number.parseFloat(computed.borderBottomWidth) || 0,
+          Number.parseFloat(computed.borderLeftWidth) || 0,
+        ],
+        borderStyles: [computed.borderTopStyle, computed.borderRightStyle, computed.borderBottomStyle, computed.borderLeftStyle],
+      };
+      probe.remove();
+      defaultCache.set(key, value);
+      return value;
+    };
+    const sameColour = (first: string, second: string): boolean => {
+      const a = toRgba(first);
+      const b = toRgba(second);
+      return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+    };
+    const borderIsUserAgentDefault = (defaults: UserAgentDefault, side: string, index: number, style: CSSStyleDeclaration): boolean => {
+      const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+      const borderStyle = style.getPropertyValue(`border-${side}-style`);
+      const color = style.getPropertyValue(`border-${side}-color`);
+      return (
+        Math.abs((defaults.borderWidths[index] ?? 0) - width) < 0.01 &&
+        (defaults.borderStyles[index] ?? "") === borderStyle &&
+        sameColour(defaults.borderColors[index] ?? "transparent", color)
+      );
+    };
+    const seenColours = new Set<string>();
     const keep = (value: string): void => {
       const colour = readColour(value);
       if (colour.alpha <= 0) return;
       const hex = hexOf(colour);
       const key = `${hex}@${colour.alpha}`;
-      if (seen.has(key)) return;
-      seen.add(key);
+      if (seenColours.has(key)) return;
+      seenColours.add(key);
       colours.push({ hex, alpha: colour.alpha });
     };
+    const sides = ["top", "right", "bottom", "left"] as const;
     for (const element of walkedElements) {
       if (element.getAttribute("aria-hidden") === "true" || !isShown(element)) continue;
+      if (isEmptyExtent(paintedExtent(element, extentOf(element.getBoundingClientRect()), scrollerElement))) continue;
       const style = styleOf(element);
-      keep(style.color);
-      keep(style.backgroundColor);
-      const sides = ["top", "right", "bottom", "left"] as const;
-      for (const side of sides) {
+      const defaults = userAgentDefault(element, style);
+      if (!defaults || !sameColour(defaults.color, style.color)) keep(style.color);
+      if (!defaults || !sameColour(defaults.backgroundColor, style.backgroundColor)) keep(style.backgroundColor);
+      for (const [index, side] of sides.entries()) {
         const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
         const borderStyle = style.getPropertyValue(`border-${side}-style`);
         if (width <= 0 || borderStyle === "none" || borderStyle === "hidden") continue;
+        if (defaults && borderIsUserAgentDefault(defaults, side, index, style)) continue;
         keep(style.getPropertyValue(`border-${side}-color`));
       }
     }
+    if (probeFrame) (probeFrame as HTMLIFrameElement).remove();
   }
 
   /* links and anchors ----------------------------------------------------- */
@@ -694,6 +1189,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     url: location.href,
     viewportWidth,
     scrollWidth: documentElement.scrollWidth,
+    scroller,
     runs,
     unmeasuredRuns,
     overlaps,

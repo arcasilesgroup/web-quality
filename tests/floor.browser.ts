@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
 import { openBrowser } from "../src/browser.ts";
-import { collectLayout } from "../src/collect.ts";
+import { collectLayout, type LayoutData } from "../src/collect.ts";
 import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type PageReport } from "../src/types.ts";
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
@@ -1718,4 +1718,647 @@ describe("the built command, on Node", () => {
       rmSync(many, { recursive: true, force: true });
     }
   }, 300_000);
+});
+
+describe("the painted clipping model", () => {
+  const BASE = `<style>
+  body { margin: 0; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .shape { width: 200px; height: 100px; margin: 40px; display: grid; place-items: center; background: #123456; color: #ffffff; }
+  .clip-box { height: 40px; overflow: hidden; }
+  .positioned { position: relative; }
+  .transformed { transform: translateX(0); }
+  .scroll-box { height: 40px; overflow-y: auto; }
+</style>`;
+  let browser: Awaited<ReturnType<typeof openBrowser>>;
+  beforeAll(async () => {
+    browser = await openBrowser();
+  });
+  afterAll(async () => {
+    await browser.close();
+  });
+  const collect = async (page: string): Promise<LayoutData> => {
+    const tab = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    try {
+      await tab.setContent(page);
+      return await tab.evaluate(collectLayout, { colours: true, maxTextRuns: 4000 });
+    } finally {
+      await tab.close();
+    }
+  };
+
+  test("a circle() clip-path without a radius defaults to closest-side, not zero", async () => {
+    const data = await collect(`${BASE}<div class="shape" style="clip-path: circle()">Circle text</div>`);
+    expect(data.runs.map((run) => run.text)).toContain("Circle text");
+    expect(data.colours.map((colour) => colour.hex)).toContain("#123456");
+  });
+
+  test("ellipse() resolves closest-side and farthest-side on each axis", async () => {
+    const page = `${BASE}
+      <div class="shape" style="clip-path: ellipse(20px closest-side); position: relative">
+        <span>Ellipse centre</span><span style="position: absolute; left: -300px; top: 40px">Outside ellipse</span>
+      </div>
+      <div class="shape" style="clip-path: ellipse(closest-side 20px)">Ellipse second axis</div>
+      <div class="shape" style="clip-path: ellipse(closest-side farthest-side)">Ellipse full extent</div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).toContain("Ellipse centre");
+    expect(texts).toContain("Ellipse second axis");
+    expect(texts).toContain("Ellipse full extent");
+    expect(texts).not.toContain("Outside ellipse");
+  });
+
+  test("legacy clip applies only to positioned boxes", async () => {
+    const page = `${BASE}
+      <div style="clip: rect(0 0 0 0); background: #123456; width: 300px">Static clipped text</div>
+      <div style="position: absolute; top: 200px; left: 0; clip: rect(0 0 0 0); background: #654321; width: 300px">Positioned clipped text</div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    const colours = data.colours.map((colour) => colour.hex);
+    expect(texts).toContain("Static clipped text");
+    expect(texts).not.toContain("Positioned clipped text");
+    expect(colours).toContain("#123456");
+    expect(colours).not.toContain("#654321");
+  });
+
+  test("an overflow clip stops at the containing block of a positioned descendant", async () => {
+    const page = `${BASE}
+      <div class="clip-box"><div style="position: fixed; top: 300px; left: 10px">Fixed escapes</div></div>
+      <div class="clip-box"><div style="position: absolute; top: 300px; left: 10px">Absolute escapes</div></div>
+      <div class="clip-box"><p style="margin: 100px 0 0">In-flow clipped</p></div>
+      <div class="clip-box positioned"><div style="position: absolute; top: 300px; left: 10px">Absolute clipped</div></div>
+      <div class="clip-box transformed"><div style="position: fixed; top: 300px; left: 10px">Fixed clipped by transform</div></div>
+      <div class="scroll-box"><p style="margin: 100px 0 0">Scrollable content</p></div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).toContain("Fixed escapes");
+    expect(texts).toContain("Absolute escapes");
+    expect(texts).not.toContain("In-flow clipped");
+    expect(texts).not.toContain("Absolute clipped");
+    expect(texts).not.toContain("Fixed clipped by transform");
+    expect(texts).toContain("Scrollable content");
+  });
+
+  test("the clip stop reaches the children inside an escaping positioned box", async () => {
+    const page = `${BASE}
+      <div class="clip-box"><div style="position: absolute; top: 300px; left: 10px"><span style="color: #0a5c3e">Absolute child escapes</span></div></div>
+      <div class="clip-box"><div style="position: fixed; top: 300px; left: 10px"><span>Fixed child escapes</span></div></div>
+      <div class="clip-box positioned"><div style="position: absolute; top: 300px; left: 10px"><span>Absolute child clipped</span></div></div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    expect(texts).toContain("Absolute child escapes");
+    expect(texts).toContain("Fixed child escapes");
+    expect(texts).not.toContain("Absolute child clipped");
+    expect(data.colours.map((colour) => colour.hex)).toContain("#0a5c3e");
+  });
+
+  test("a clip-path or legacy clip reaches the subtree of a box that escapes an overflow ancestor", async () => {
+    const page = `${BASE}
+      <div style="width: 200px; height: 100px; clip-path: inset(50%); background: #123456">
+        <div style="position: absolute; top: 400px; left: 0"><span style="color: #0a5c3e">Clipped escapee</span></div>
+      </div>
+      <div style="position: absolute; top: 0; left: 0; width: 200px; height: 100px; clip: rect(0 0 0 0); background: #654321">
+        <div style="position: fixed; top: 300px; left: 0"><span style="color: #0b6d4f">Fixed legacy escapee</span></div>
+      </div>`;
+    const data = await collect(page);
+    const texts = data.runs.map((run) => run.text);
+    expect(texts).not.toContain("Clipped escapee");
+    expect(texts).not.toContain("Fixed legacy escapee");
+    const colours = data.colours.map((colour) => colour.hex);
+    expect(colours).not.toContain("#0a5c3e");
+    expect(colours).not.toContain("#0b6d4f");
+  });
+
+  test("an ancestor clip above a scroll container does not drop its scrolled content", async () => {
+    const layout = `<style>
+      html, body { height: 100%; margin: 0; overflow: hidden; }
+      body { background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+      main { height: 100%; overflow-y: auto; }
+      .spacer { height: 2000px; }
+    </style>`;
+    const overflow = await collect(
+      `${layout}<main><div class="spacer"></div>Direct below the fold text.<p style="color: #0a5c3e">Below the fold overflow text.</p></main>`,
+    );
+    expect(overflow.runs.some((run) => run.text.startsWith("Direct below the fold"))).toBe(true);
+    expect(overflow.runs.map((run) => run.text)).toContain("Below the fold overflow text.");
+    expect(overflow.colours.map((colour) => colour.hex)).toContain("#0a5c3e");
+    const shape = await collect(
+      `${layout}<style>body { clip-path: inset(0); }</style><main><div class="spacer"></div><p style="color: #0b6d4f">Below the fold clipped text.</p></main>`,
+    );
+    expect(shape.runs.map((run) => run.text)).toContain("Below the fold clipped text.");
+    expect(shape.colours.map((colour) => colour.hex)).toContain("#0b6d4f");
+  });
+
+  test("a scrollable element's own clip-path clips its text and colours together", async () => {
+    const page = `${BASE}<style>.own-clip::after { content: ""; display: block; height: 2000px; }</style>
+      <div class="own-clip" style="position: absolute; top: 0; left: 0; width: 390px; height: 900px; overflow-y: auto; clip-path: inset(50%); background: #123456; color: #0a5c3e">Own clipped text</div>`;
+    const data = await collect(page);
+    expect(data.runs.map((run) => run.text)).not.toContain("Own clipped text");
+    expect(data.colours.map((colour) => colour.hex)).not.toContain("#0a5c3e");
+  });
+
+  test("a nested or horizontal scroll container does not escape an ancestor overflow clip", async () => {
+    const page = `${BASE}
+      <div style="height: 40px; overflow: hidden">
+        <div style="height: 120px; overflow-y: auto"><p style="margin: 100px 0 0">Hidden nested text</p></div>
+      </div>
+      <div style="width: 100px; height: 40px; overflow: hidden">
+        <div style="width: 200px; overflow-x: auto"><p style="margin: 0 0 0 150px">Hidden horizontal text</p></div>
+      </div>
+      <div style="height: 2000px"></div>`;
+    const texts = (await collect(page)).runs.map((run) => run.text);
+    expect(texts).not.toContain("Hidden nested text");
+    expect(texts).not.toContain("Hidden horizontal text");
+  });
+
+  test("the chosen scroller still clips its descendants across its non-scrolling axis", async () => {
+    const page = `${BASE}
+      <main style="height: 100vh; width: 200px; overflow-y: auto; overflow-x: hidden">
+        <p style="margin: 0; white-space: nowrap">A very long line of text that exceeds the available box width by a wide margin</p>
+        <p style="position: relative; left: 400px; margin: 0; white-space: nowrap; color: #0a5c3e">Outside colour text</p>
+        <div style="height: 2000px"></div>
+      </main>`;
+    const data = await collect(page);
+    const long = data.runs.find((run) => run.text.startsWith("A very long line"));
+    expect(long).toBeDefined();
+    expect((long?.box.x ?? 0) + (long?.box.w ?? 0)).toBeLessThanOrEqual(201);
+    expect(data.runs.map((run) => run.text)).not.toContain("Outside colour text");
+    expect(data.colours.map((colour) => colour.hex)).not.toContain("#0a5c3e");
+  });
+});
+
+describe("links inside an aria-hidden wrapper", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }</style></head>
+<body>
+  <main id="top"><p>Read <a href="#top">the method</a>.</p></main>
+  <div aria-hidden="true"><a href="#wrapper-missing">Label</a></div>
+  <a aria-hidden="true" href="#own-hidden">Hidden</a>
+</body>
+</html>`;
+
+  test("a broken link inside an aria-hidden wrapper is still reported, while an aria-hidden link itself is skipped", async () => {
+    writeFileSync(join(root, "aria-hidden-links.html"), PAGE);
+    const result = await runFloor({ targets: [target("aria-hidden-links.html")], widths: [390], checks: ["links"] });
+    const messages = result.findings.map((finding) => finding.message).join("\n");
+    expect(messages).toContain('links to "#wrapper-missing"');
+    expect(messages).not.toContain('"#own-hidden"');
+  }, 60_000);
+});
+
+describe("colours the browser draws for unstyled elements", () => {
+  const STYLES = `body { margin: 0; padding: 24px; background: #ffffff; color: #272727; font: 16px/1.5 system-ui, sans-serif; }`;
+  const tokens = ["#ffffff", "#272727"];
+
+  test("user-agent defaults on controls and UA-painted elements are not palette drift", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${STYLES}</style></head><body>
+      <fieldset disabled><input><button type="button">Go</button></fieldset>
+      <input disabled><input readonly>
+      <select multiple><option>One</option></select>
+      <select size="2"><option>Two</option></select>
+      <hr><fieldset><legend>Group</legend></fieldset>
+      <dialog open>Dialog</dialog><mark>Mark</mark><textarea>Text</textarea>
+    </body></html>`;
+    writeFileSync(join(root, "ua-defaults.html"), page);
+    const result = await runFloor({ targets: [target("ua-defaults.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("the probe follows the page's used colour scheme", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>:root { color-scheme: dark; } ${STYLES}</style></head><body>
+      <input><button type="button">Go</button>
+    </body></html>`;
+    writeFileSync(join(root, "ua-dark.html"), page);
+    const result = await runFloor({ targets: [target("ua-dark.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("an authored colour that differs from the UA default is still reported", async () => {
+    const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${STYLES}</style></head><body>
+      <hr style="border-color: #123456"><button type="button" style="background: #123456">Brand</button>
+    </body></html>`;
+    writeFileSync(join(root, "ua-drift.html"), page);
+    const result = await runFloor({ targets: [target("ua-drift.html")], widths: [390], checks: ["tokens"], tokens });
+    expect(result.findings.map((finding) => finding.message)).toEqual([
+      "#123456 is painted on the page and is not in the tokens file",
+    ]);
+  }, 120_000);
+});
+
+describe("contrast inside a page-level inner scroller", () => {
+  const innerScrollerPage = (layout: string, faint: boolean): string => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  ${layout}
+  body { background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .spacer { height: 2000px; }
+  .faint { color: ${faint ? "#dddddd" : "#1a1a1a"}; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint" style="padding: 24px">Below the fold ${faint ? "faint" : "readable"} text.</p>
+</main></body>
+</html>`;
+
+  test("a body inner scroller is scrolled per band, so off-viewport contrast is measured", async () => {
+    writeFileSync(
+      join(root, "inner-body.html"),
+      innerScrollerPage("html { overflow-x: hidden; } body { overflow-y: auto; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-body.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("an app-shell main inner scroller is scrolled per band, so off-viewport contrast is measured", async () => {
+    writeFileSync(
+      join(root, "inner-main.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-main.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a main below a header is found as the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; flex-direction: column; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  header { flex: 0 0 64px; }
+  main { flex: 1; min-height: 0; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><header>Site header</header><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-header.html"), page);
+    const result = await runFloor({ targets: [target("inner-header.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a main beside a sidebar is found as the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  nav { flex: 0 0 120px; }
+  main { flex: 1; min-width: 0; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><nav>Navigation</nav><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-sidebar.html"), page);
+    const result = await runFloor({ targets: [target("inner-sidebar.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("readable text inside an inner scroller reports nothing", async () => {
+    writeFileSync(
+      join(root, "inner-clean.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; }", false),
+    );
+    const result = await runFloor({ targets: [target("inner-clean.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a taller nested scroll container does not replace the page-level scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+  .nested { height: 100px; overflow-y: auto; }
+  .tall { height: 8000px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+  <div class="nested"><div class="tall"></div></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-nested.html"), page);
+    const result = await runFloor({ targets: [target("inner-nested.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a run outside the scroller is not banded against the scroller's scroll", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  aside { position: absolute; top: 0; left: 0; width: 300px; height: 300px; overflow-y: auto; }
+  aside .spacer { height: 1500px; }
+  .faint { color: #dddddd; }
+</style></head>
+<body>
+<main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p style="padding: 24px">Below the fold readable text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p class="faint">Outside the scroller</p>
+</aside>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-outside.html"), page);
+    const result = await runFloor({ targets: [target("inner-outside.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a smooth-scrolling inner scroller is measured at the band it reports", async () => {
+    writeFileSync(
+      join(root, "inner-smooth.html"),
+      innerScrollerPage("body { overflow: hidden; } main { height: 100vh; overflow-y: auto; scroll-behavior: smooth; }", true),
+    );
+    const result = await runFloor({ targets: [target("inner-smooth.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("walking reveals content below the fold of an inner scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .reveal { opacity: 0; }
+  .reveal.shown { opacity: 1; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="reveal faint">Below the fold faint text.</p>
+</main>
+<script>
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) entry.target.classList.add("shown");
+    }
+  });
+  observer.observe(document.querySelector(".reveal"));
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-reveal.html"), page);
+    const result = await runFloor({ targets: [target("inner-reveal.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("walk and the collector share the largest viewport-anchored scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { flex: 1; min-width: 0; overflow-y: auto; }
+  aside { flex: 0 0 110px; height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .reveal { opacity: 0; }
+  .reveal.shown { opacity: 1; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="reveal faint">Below the fold faint text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p>Sidebar readable text.</p>
+</aside>
+<script>
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) entry.target.classList.add("shown");
+    }
+  });
+  observer.observe(document.querySelector(".reveal"));
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-shared.html"), page);
+    const result = await runFloor({ targets: [target("inner-shared.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a scroller that appears after the walk is selected for contrast", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<script>
+  const nativeScrollTo = window.scrollTo.bind(window);
+  window.scrollTo = (...args) => {
+    const main = document.querySelector("main");
+    const faint = main?.querySelector(".faint");
+    if (main && faint && !main.querySelector(".tall")) {
+      const tall = document.createElement("div");
+      tall.className = "tall";
+      tall.style.height = "2000px";
+      faint.before(tall);
+    }
+    nativeScrollTo(...args);
+  };
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-late.html"), page);
+    const result = await runFloor({ targets: [target("inner-late.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a scroller replaced after the walk is selected again for contrast", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<script>
+  const original = document.querySelector("main");
+  original.addEventListener("scroll", () => {
+    if (!original.isConnected) return;
+    const fresh = original.cloneNode(true);
+    original.replaceWith(fresh);
+  });
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-replaced.html"), page);
+    const result = await runFloor({ targets: [target("inner-replaced.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("an aside chosen before the walk yields to a larger main that loads later", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; display: flex; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { flex: 1; min-width: 0; height: 100vh; overflow-y: auto; }
+  aside { flex: 0 0 110px; height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  .faint { color: #dddddd; padding: 24px; }
+</style></head>
+<body>
+<main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <p class="faint">Below the fold faint text.</p>
+</main>
+<aside>
+  <div class="spacer"></div>
+  <p>Menu item</p>
+</aside>
+<script>
+  const main = document.querySelector("main");
+  const faint = main.querySelector(".faint");
+  const aside = document.querySelector("aside");
+  let grown = false;
+  aside.addEventListener("scroll", () => {
+    if (grown) return;
+    grown = true;
+    const hero = document.createElement("div");
+    hero.style.height = "2000px";
+    faint.before(hero);
+  });
+</script>
+</body>
+</html>`;
+    writeFileSync(join(root, "inner-aside.html"), page);
+    const result = await runFloor({ targets: [target("inner-aside.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("Below the fold faint tex");
+  }, 120_000);
+
+  test("a horizontally scrolling descendant still bands with the chosen scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .spacer { height: 2000px; }
+  pre { margin: 0; overflow-x: auto; white-space: pre; }
+  .faint { color: #dddddd; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <pre><code class="faint">Code faint below the fold and then a very long line that overflows horizontally</code></pre>
+  <div style="height: 200px"></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-horizontal.html"), page);
+    const result = await runFloor({ targets: [target("inner-horizontal.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message).join("\n")).toContain("in main > pre > code.faint measures");
+  }, 120_000);
+
+  test("runs inside a nested scroll container are not banded with the outer scroller", async () => {
+    const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; }
+  .nested { height: 100px; overflow-y: auto; }
+  .tall { height: 1000px; }
+  .spacer { height: 1500px; }
+  .faint { color: #dddddd; }
+</style></head>
+<body><main>
+  <div class="nested"><div class="tall"></div><p class="faint">Hidden nested faint text</p></div>
+  <div class="spacer"></div>
+</main></body>
+</html>`;
+    writeFileSync(join(root, "inner-nested-contrast.html"), page);
+    const result = await runFloor({ targets: [target("inner-nested-contrast.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+});
+
+describe("collecting an inner scroller that starts scrolled", () => {
+  const PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><style>
+  html, body { height: 100%; margin: 0; }
+  body { overflow: hidden; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100vh; overflow-y: auto; scroll-behavior: smooth; }
+  .spacer { height: 2000px; }
+</style></head>
+<body><main>
+  <p style="padding: 24px">Above the fold readable text.</p>
+  <div class="spacer"></div>
+  <p style="padding: 24px">Below the fold readable text.</p>
+</main></body>
+</html>`;
+  let browser: Awaited<ReturnType<typeof openBrowser>>;
+  beforeAll(async () => {
+    browser = await openBrowser();
+  });
+  afterAll(async () => {
+    await browser.close();
+  });
+  const collectAt = async (scrollTop: number): Promise<LayoutData> => {
+    const tab = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    try {
+      await tab.setContent(PAGE);
+      if (scrollTop > 0) {
+        await tab.evaluate((top) => {
+          const main = document.querySelector("main");
+          if (!(main instanceof HTMLElement)) return;
+          main.style.setProperty("scroll-behavior", "auto", "important");
+          main.scrollTop = top;
+          main.style.removeProperty("scroll-behavior");
+        }, scrollTop);
+      }
+      return await tab.evaluate(collectLayout, { colours: false, maxTextRuns: 4000 });
+    } finally {
+      await tab.close();
+    }
+  };
+
+  test("records the same content coordinates as when the scroller sits at the top", async () => {
+    const atTop = await collectAt(0);
+    const scrolled = await collectAt(500);
+    expect(scrolled.scroller).toEqual(atTop.scroller);
+    expect(scrolled.runs.map((run) => ({ text: run.text, box: run.box, inScroller: run.inScroller }))).toEqual(
+      atTop.runs.map((run) => ({ text: run.text, box: run.box, inScroller: run.inScroller })),
+    );
+  }, 60_000);
 });

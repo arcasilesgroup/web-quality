@@ -259,26 +259,56 @@ async function waitForPaint(page: Page): Promise<void> {
     .catch(() => undefined);
 }
 
-/** Scroll to a band and wait for the scroll to be laid out and painted before sampling it. */
-async function scrollToAndWait(page: Page, top: number): Promise<number> {
-  return page.evaluate(async (target) => {
-    window.scrollTo(0, target);
+/** Scroll a band into view and wait for it to be laid out and painted before sampling it. */
+async function scrollBandAndWait(page: Page, inner: boolean, top: number): Promise<number> {
+  return page.evaluate(async ([useInner, target]) => {
+    const stored = (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller;
+    const scroller = useInner && stored ? stored : null;
+    const instant = (element: Element | null | undefined): void => {
+      if (element instanceof HTMLElement) element.style.setProperty("scroll-behavior", "auto", "important");
+    };
+    instant(document.documentElement);
+    instant(document.body);
+    instant(stored);
+    if (scroller) {
+      window.scrollTo(0, 0);
+      scroller.scrollTop = target;
+    } else {
+      if (stored) stored.scrollTop = 0;
+      window.scrollTo(0, target);
+    }
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
-    return window.scrollY;
-  }, top);
+    return window.scrollY + (scroller ? scroller.scrollTop : 0);
+  }, [inner, top] as const);
 }
 
 /** Walk the page once, so a reveal-on-scroll section is measured after it revealed. */
 async function walk(page: Page): Promise<void> {
+  await page.evaluate(collectLayout, { colours: false, maxTextRuns: 0, selectionOnly: true });
   await page.evaluate(async () => {
+    const instant = (element: Element | null | undefined): void => {
+      if (element instanceof HTMLElement) element.style.setProperty("scroll-behavior", "auto", "important");
+    };
+    instant(document.documentElement);
+    instant(document.body);
+    const scroller = (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller ?? null;
+    instant(scroller);
     const step = 400;
     for (let y = 0; y < document.body.scrollHeight; y += step) {
       window.scrollTo(0, y);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     window.scrollTo(0, 0);
+    if (scroller) {
+      const height = scroller.scrollHeight;
+      for (let y = 0; y < height; y += step) {
+        scroller.scrollTop = y;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      scroller.scrollTop = 0;
+    }
     await new Promise((resolve) => setTimeout(resolve, 150));
   });
 }
@@ -343,24 +373,47 @@ async function contrastPass(page: Page, data: LayoutData, where: { page: string;
   await settle(page);
   await hideGlyphPaint(page);
   await waitForPaint(page);
-  await scrollToAndWait(page, 0);
+  const scroller = data.scroller;
+  const atTop = await scrollBandAndWait(page, scroller.inner, 0);
   // Pinned chrome needs its own ground before it is hidden from the bands below.
   const pinned = data.runs.filter((run) => run.fixed);
-  if (pinned.length > 0) findings.push(...(await measure(pinned, 0)));
+  if (pinned.length > 0) findings.push(...(await measure(pinned, atTop)));
   await hidePinned(page);
   await waitForPaint(page);
 
-  const bands = new Map<number, RunRow[]>();
+  // Runs inside the page-level inner scroller are banded against its content, and each
+  // band scrolls that scroller to bring its runs into the capture. Runs outside it (the
+  // window scroller, or a page whose window scrolls) keep the document bands.
+  const windowBands = new Map<number, RunRow[]>();
+  const innerBands = new Map<number, RunRow[]>();
   for (const run of data.runs) {
     if (run.fixed) continue;
-    const band = Math.floor(run.box.y / VIEWPORT_HEIGHT);
+    const inScroller = run.inScroller;
+    const bandHeight = inScroller ? scroller.bandHeight : VIEWPORT_HEIGHT;
+    const offset = inScroller ? scroller.contentTop : 0;
+    const band = Math.floor((run.box.y - offset) / bandHeight);
+    const bands = inScroller ? innerBands : windowBands;
     const list = bands.get(band) ?? [];
     list.push(run);
     bands.set(band, list);
   }
-  for (const band of [...bands.keys()].sort((first, second) => first - second)) {
-    const scrolledTo = await scrollToAndWait(page, band * VIEWPORT_HEIGHT);
-    findings.push(...(await measure(bands.get(band) ?? [], scrolledTo)));
+  const ordered = [
+    ...[...windowBands.entries()].map(([band, runs]) => ({
+      inner: false,
+      target: band * VIEWPORT_HEIGHT,
+      runs,
+      y: band * VIEWPORT_HEIGHT,
+    })),
+    ...[...innerBands.entries()].map(([band, runs]) => ({
+      inner: true,
+      target: band * scroller.bandHeight,
+      runs,
+      y: scroller.contentTop + band * scroller.bandHeight,
+    })),
+  ].sort((first, second) => first.y - second.y);
+  for (const band of ordered) {
+    const scrolledTo = await scrollBandAndWait(page, band.inner, band.target);
+    findings.push(...(await measure(band.runs, scrolledTo)));
   }
   return findings;
 }
