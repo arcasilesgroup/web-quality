@@ -22,7 +22,7 @@ FAIL https://www.w3.org/WAI/ @320px
      overlap · https://www.w3.org/WAI/ @320px · ul > li:nth-of-type(1) > a "Skip to Content" prints
      over ul > li.opt:nth-of-type(3) > a "All Translations" (77×4px shared)
 …
-web-floor: 254 problem(s) across 5 page measurement(s). Fix the page; there is no waiver.
+web-quality: 254 problem(s) across 5 page measurement(s). Fix the page; there is no waiver.
 ```
 
 Five measurements: the four default widths, and the reflow pass at 320px. The counts are the page's
@@ -38,10 +38,10 @@ it missed. Nothing is waived and nothing is suppressed.
 npm install --save-dev @arcasiles/web-quality
 ```
 
-The package installs two names that run the same command: `web-quality` and `web-floor`. Both are
-present because the tool shipped inside AI Engineering as `web-floor` first; the alias keeps a
-script that already calls it working. Its own messages still say `web-floor`, the name it shipped
-under, so a search in a CI log finds the same word whichever name started the run.
+The command is `web-quality`. The package also installs `web-floor`, an alias that runs the same
+command: the tool shipped inside AI Engineering under that name first, and the alias keeps a script
+that already calls it working. The help page and every message say `web-quality`, whichever name
+started the run. The project's configuration file keeps its name, `web-floor.config.*`.
 
 ## Three ways to say what to measure
 
@@ -115,7 +115,13 @@ comparison in silence.
 | `--baseline <path>` | how many text runs moved since that JSON was written; fails the run only when either side's anchors were cut short by the text-run ceiling |
 | `--tokens <path>` | a DTCG tokens file; every colour the page paints that it does not define is a finding |
 | `--quiet` | print only the findings and the summary |
-| `--help` | the full usage page |
+| `--version` | print the product name and version: `Arcasiles Web Quality <version>` |
+| `--help` | the full usage page; with `--json` and no path, the command tree as JSON |
+
+`web-quality --help --json` prints one JSON document for a program: `product`, `binaries`, `version`,
+the `flags`, and one entry per command in `commands`, with its `name`, `usage`, `description`,
+`audience`, `subcommands`, `flags` and `note`. A flag is its `name`, its `description` and, when it
+takes one, the `value` it expects. The tree and the usage page are read from the same table.
 
 ## A project can declare what it measures
 

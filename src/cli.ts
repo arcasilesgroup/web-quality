@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// `web-floor`: measure a page, print what was measured, exit non-zero on a defect.
+// `web-quality`: measure a page, print what was measured, exit non-zero on a defect.
 //
 // Usage errors (a flag that does not exist, a page that will not open) exit 2; a page
 // that breaks a floor exits 1; a page that breaks nothing exits 0. Nothing is waived and
@@ -7,12 +7,13 @@
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
-import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "./args.ts";
+import { USAGE, UsageError, parseArgs, renderHelpJson, routesOf, validateArgs } from "./args.ts";
 import { readFloorConfig } from "./config.ts";
 import { runFloor } from "./floor.ts";
 import { serveFolder } from "./static-server.ts";
 import { readTokenColours } from "./tokens.ts";
 import { type FloorResult, type FloorTarget, type Finding, type PageReport, type PassName, type TextAnchor, type Truncation } from "./types.ts";
+import { BINARY, PRODUCT_NAME, packageVersion } from "./version.ts";
 
 /** Every `.html` below a folder, labelled by the path a reader recognises. */
 function pagesIn(directory: string): string[] {
@@ -205,7 +206,11 @@ function compareAnchors(
 async function main(): Promise<number> {
   const cli = parseArgs(process.argv.slice(2));
   if (cli.help) {
-    process.stdout.write(`${USAGE}\n`);
+    process.stdout.write(cli.helpJson ? renderHelpJson(packageVersion()) : `${USAGE}\n`);
+    return 0;
+  }
+  if (cli.version) {
+    process.stdout.write(`${PRODUCT_NAME} ${packageVersion()}\n`);
     return 0;
   }
   let storageState: string | null = null;
@@ -264,18 +269,18 @@ async function main(): Promise<number> {
   const problems = every.filter((finding) => !isWarning(finding));
   const warnings = every.length - problems.length;
   if (problems.length > 0) {
-    process.stderr.write(`\nweb-floor: ${problems.length} problem(s) across ${measured} page measurement(s). Fix the page; there is no waiver.\n`);
+    process.stderr.write(`\n${BINARY}: ${problems.length} problem(s) across ${measured} page measurement(s). Fix the page; there is no waiver.\n`);
     return 1;
   }
   const warningNote = warnings === 0 ? "" : `, ${warnings} warning(s) to confirm`;
-  process.stdout.write(`\nweb-floor: ${measured} page measurement(s), 0 problems${warningNote}.\n`);
+  process.stdout.write(`\n${BINARY}: ${measured} page measurement(s), 0 problems${warningNote}.\n`);
   return 0;
 }
 
 /** A refusal the reader can act on: the message, then the page that lists the flags. */
 function refuse(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(error instanceof UsageError ? `web-floor: ${message}\n\n${USAGE}\n` : `web-floor: ${message}\n`);
+  process.stderr.write(error instanceof UsageError ? `${BINARY}: ${message}\n\n${USAGE}\n` : `${BINARY}: ${message}\n`);
   process.exitCode = 2;
 }
 
