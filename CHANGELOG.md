@@ -1,16 +1,18 @@
 # 1.2.1
 
-Released 2026-12-27. Overlap and contrast skip text nobody can see and line boxes whose glyphs do not touch.
+Released 2026-12-27. Overlap and contrast skip text nobody can see and tight lines whose glyphs do not touch.
 
 ## Fixed
 
-- **Closed `<details>` answers are not measured as painted text.** The collector asks the browser
-  whether an element is visible, so answers hidden inside a closed `<details>` (the browser's
-  `::details-content` box) no longer raise overlap or contrast findings.
-- **Overlap measures glyph ink inside each line's font box.** A line's vertical extent is narrowed
-  to the ink its text paints, from the font's measured ascent and descent. Display headings with a
-  line height under 1 no longer report their adjacent lines as overlapping, while glyphs that
-  really touch are still reported.
+- **Closed `<details>` answers are not measured as painted text.** The text-run collector asks the
+  browser whether an element is visible, so answers hidden inside a closed `<details>` (the browser's
+  `::details-content` box) no longer raise overlap or contrast findings. The other checks keep
+  reading closed answers as before.
+- **Overlap compares the ink of characters that share horizontal space.** When two line boxes
+  overlap, the scan measures the glyph ink of the characters in the shared width, from the font's
+  measured ascent and descent. Display headings with a line height under 1 no longer report
+  adjacent lines whose glyphs never touch, while glyphs and controls that really overlap are still
+  reported; vertical and rotated text keep their whole line box.
 
 # 1.2.0
 

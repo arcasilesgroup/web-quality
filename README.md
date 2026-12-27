@@ -176,7 +176,10 @@ the image ships is never used.
   paint-only: no box moves, and the crop holds ground and nothing else. Each crop's fifth percentile
   against the ink is used, so grain does not read as a defect and a dark patch under a heading still
   does.
-- **Glyph rectangles, not element boxes.** Boxes overlap constantly and mean nothing. Each line is narrowed to the ink its own text paints, measured from the element's font, so a display heading whose line height is under 1 does not report lines whose glyphs never touch.
+- **Glyph ink, not font boxes.** Boxes overlap constantly and mean nothing. When two line boxes
+  overlap, the characters that share horizontal space are compared by the ink their font paints,
+  so a display heading whose line height is under 1 does not report lines whose glyphs never
+  touch; vertical and rotated text keep their whole line box.
 - **Two device pixels per CSS pixel.** At 1×, antialiasing fuses ink and ground into the same
   colours exactly when they are close — the case a contrast floor exists to catch.
 - **Bands, never one tall capture.** A tall page times a 2× scale runs past the compositor's texture

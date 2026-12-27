@@ -85,7 +85,7 @@ function run(overrides: Partial<RunRow> = {}): RunRow {
     key: "p:nth-of-type(1)",
     text: "The quick brown fox",
     box: { x: 10, y: 10, w: 20, h: 20 },
-    lines: [{ x: 10, y: 10, w: 20, h: 10, run: "0:0", inkTop: 10, inkBottom: 20 }],
+    lines: [{ x: 10, y: 10, w: 20, h: 10, run: "0:0" }],
     ink: [26, 26, 26, 255],
     fontSize: 16,
     fontWeight: 400,
