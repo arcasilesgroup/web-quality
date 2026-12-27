@@ -676,8 +676,8 @@ describe("text a reader cannot see, and tight lines whose glyphs do not touch", 
 </body>
 </html>`;
 
-  // A descender ending one tight line and an accented capital starting the next meet as
-  // whole-line font bands, but the g and the Ú sit at opposite ends of their lines.
+  // A descender near the end of one tight line and an accented capital starting the next
+  // meet as whole-line font bands, but the g and the Ú do not share horizontal space.
   const descenderHeadline = `<!doctype html>
 <html lang="en">
 <head>
@@ -730,7 +730,7 @@ describe("text a reader cannot see, and tight lines whose glyphs do not touch", 
 </html>`;
 
   // Two undersized links side by side inside a closed answer: touch targets still read the
-  // layout a closed details keeps, as they did before text runs skipped it.
+  // layout a closed details keeps, even though text runs skip its hidden answer.
   const CLOSED_TARGETS = `<!doctype html>
 <html lang="en">
 <head>

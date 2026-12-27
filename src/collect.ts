@@ -778,7 +778,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (isDecorative(element) || !isShown(element) || !ownText(element)) continue;
     // A closed `<details>` hides its answer in the UA `::details-content` box, not an
     // element ancestor. Only text runs skip it: overlap and contrast measure painted text,
-    // while the other checks keep reading the layout as before.
+    // while the other checks measure the layout a closed details still lays out.
     if (!element.checkVisibility()) continue;
     const lines = linesOf(element);
     if (lines.length === 0) continue;
@@ -983,8 +983,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           const charsB = charsOfLine(second, lineB);
           if (charsA !== null && charsB !== null) {
             // Line boxes touching is not ink touching: require a pair of characters sharing
-            // horizontal space whose ink also shares vertical space. The reported size stays
-            // the line-box intersection main reported.
+            // horizontal space whose ink also shares vertical space. The reported size is the
+            // line-box intersection: it shows how much of the two lines collides.
             const meets = charsA.some((charA) =>
               charsB.some((charB) =>
                 Math.min(charA.right, charB.right) - Math.max(charA.left, charB.left) > 2 &&
