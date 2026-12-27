@@ -631,6 +631,230 @@ describe("text that is not painted", () => {
   }, 120_000);
 });
 
+describe("text a reader cannot see, and tight lines whose glyphs do not touch", () => {
+  // A closed details answer sits in a zero-height `::details-content` box, so its laid-out
+  // lines overlap the summaries below it although the reader never sees them. The open
+  // answer keeps its low-contrast ink so the test proves closed answers are skipped while
+  // visible answers are still measured.
+  const FAQ = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .faq details { border-bottom: 1px solid #cccccc; }
+  .faq summary { cursor: pointer; padding: 24px 0; font-size: 20px; font-weight: 600; list-style: none; }
+  .faq details::details-content { block-size: 0; overflow: clip; }
+  .faq details[open]::details-content { block-size: auto; }
+  .faq p { margin: 0; padding: 0 0 26px; color: #f4f4f4; }
+</style>
+</head>
+<body>
+<div class="faq">
+  <details><summary>Does the team work remotely?</summary><p>Yes, across every time zone all year long.</p></details>
+  <details><summary>How long does a project take?</summary><p>Most projects ship within a fortnight after the kickoff.</p></details>
+  <details open><summary>Where is the studio?</summary><p>Open answer that must still be measured.</p></details>
+</div>
+</body>
+</html>`;
+
+  // A display heading with a line height under 1: consecutive lines advance less than the
+  // font box, so their line rectangles overlap while the glyphs they paint stay apart.
+  const headline = (lineHeight: string): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .headline { width: 240px; margin: 0; font: 700 64px/${lineHeight} system-ui, sans-serif; }
+  .split { display: inline; }
+  .word { display: inline-block; white-space: nowrap; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1 class="headline"><span class="split"><span class="word">Build</span> <span class="word">fast</span> <span class="word">Work</span> <span class="word">well</span></span></h1>
+</body>
+</html>`;
+
+  // A descender near the end of one tight line and an accented capital starting the next
+  // meet as whole-line font bands, but the g and the Ú do not share horizontal space.
+  const descenderHeadline = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .headline { width: 360px; margin: 0; font: 700 64px/0.98 system-ui, sans-serif; }
+  .split { display: inline; }
+  .word { display: inline-block; white-space: nowrap; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1 class="headline"><span class="split"><span class="word">Tecnología</span> <span class="word">Últimos</span></span></h1>
+</body>
+</html>`;
+
+  // A label set sideways or rotated has its font metrics running along the long side of
+  // the range rectangle; trimming those metrics would drop ink at its ends.
+  const overprintedLabel = (sideways: string): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .stage { position: relative; width: 320px; height: 240px; }
+  .heading { position: absolute; left: 16px; top: 132px; margin: 0; font: 700 28px/1.2 system-ui, sans-serif; white-space: nowrap; }
+  .label { position: absolute; left: 160px; top: 40px; ${sideways} font: 700 20px/1 system-ui, sans-serif; letter-spacing: 2px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="stage"><h1 class="heading">Ship faster today</h1><span class="label">VERIFIED</span></div>
+</body>
+</html>`;
+
+  // One wrapped text node spans several lines; its second line is the one the label covers.
+  const WRAPPED_OVERLAP = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .stage { position: relative; width: 220px; height: 180px; }
+  .copy { width: 180px; margin: 0; font: 700 32px/1.2 system-ui, sans-serif; }
+  .tag { position: absolute; left: 0; top: 80px; font: 700 16px/1 system-ui, sans-serif; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="stage"><p class="copy">Alpha beta gamma delta</p><span class="tag">Floating label</span></div>
+</body>
+</html>`;
+
+  // Two undersized links side by side inside a closed answer: touch targets still read the
+  // layout a closed details keeps, even though text runs skip its hidden answer.
+  const CLOSED_TARGETS = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .menu details::details-content { block-size: 0; overflow: clip; }
+  .menu details[open]::details-content { block-size: auto; }
+  .menu a { display: inline-block; width: 20px; height: 20px; }
+</style>
+</head>
+<body>
+<div class="menu">
+  <details><summary>More</summary><div style="padding: 12px"><a href="#top" aria-label="One"></a><a href="#top" aria-label="Two"></a></div></details>
+</div>
+</body>
+</html>`;
+
+  test("a closed details answer is not painted, so its text is not measured for overlap or contrast", async () => {
+    writeFileSync(join(root, "closed-details.html"), FAQ);
+    const result = await runFloor({
+      targets: [target("closed-details.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings.map((finding) => finding.check)).toEqual(["contrast"]);
+    expect(result.findings[0]?.message).toContain("Open answer that must");
+  }, 120_000);
+
+  test("tight headline lines whose glyphs do not touch produce no overlap", async () => {
+    writeFileSync(join(root, "tight-headline.html"), headline("0.9"));
+    const result = await runFloor({
+      targets: [target("tight-headline.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a tight headline whose glyphs really touch is still reported", async () => {
+    writeFileSync(join(root, "touching-headline.html"), headline("0.5"));
+    const result = await runFloor({
+      targets: [target("touching-headline.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+
+  test("two controls whose labels really overlap are still reported", async () => {
+    const page = soundPage().replace(
+      "</main>",
+      '<div style="position: relative; height: 72px"><button type="button" style="position: absolute; top: 0; left: 0; padding: 12px 20px; border: 1px solid #1a1a1a; background: #ffffff; color: #1a1a1a; font: inherit">Save changes</button><button type="button" style="position: absolute; top: 4px; left: 10px; padding: 12px 20px; border: 1px solid #1a1a1a; background: #ffffff; color: #1a1a1a; font: inherit">Open settings</button></div>\n</main>',
+    );
+    writeFileSync(join(root, "overlapping-controls.html"), page);
+    const result = await runFloor({
+      targets: [target("overlapping-controls.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+    // A single 16px letter is under 20px wide; the shared line width spans most of both buttons.
+    const shared = /\((\d+)×(\d+)px shared\)/.exec(result.findings[0]?.message ?? "");
+    expect(shared).not.toBeNull();
+    expect(Number(shared?.[1])).toBeGreaterThan(20);
+  }, 120_000);
+
+  test("a descender above an accented capital on tight lines produces no overlap when the glyphs do not touch", async () => {
+    writeFileSync(join(root, "descender-headline.html"), descenderHeadline);
+    const result = await runFloor({
+      targets: [target("descender-headline.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a vertical label overprinted at its end is still reported as overlap", async () => {
+    writeFileSync(join(root, "vertical-overprint.html"), overprintedLabel("writing-mode: vertical-rl;"));
+    const result = await runFloor({
+      targets: [target("vertical-overprint.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+
+  test("a rotated label overprinted at its end is still reported as overlap", async () => {
+    writeFileSync(join(root, "rotated-overprint.html"), overprintedLabel("transform: rotate(90deg); transform-origin: top left;"));
+    const result = await runFloor({
+      targets: [target("rotated-overprint.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+
+  test("a wrapped paragraph's overlapping line is still reported", async () => {
+    writeFileSync(join(root, "wrapped-overlap.html"), WRAPPED_OVERLAP);
+    const result = await runFloor({
+      targets: [target("wrapped-overlap.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+
+  test("a small target inside a closed details answer is still measured", async () => {
+    writeFileSync(join(root, "closed-targets.html"), CLOSED_TARGETS);
+    const result = await runFloor({
+      targets: [target("closed-targets.html")],
+      widths: [390],
+      checks: ["touch-target"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "touch-target")).toBe(true);
+  }, 120_000);
+});
+
 describe("cold and warm browsers measure the same page the same way", () => {
   test("a slow lazy image that shifts the layout is waited for before sampling", async () => {
     const bands = Array.from(

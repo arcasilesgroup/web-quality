@@ -772,9 +772,14 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   }
 
   const runs: RunRow[] = [];
+  const sources: Element[] = [];
   let unmeasuredRuns = 0;
   for (const element of walkedElements) {
     if (isDecorative(element) || !isShown(element) || !ownText(element)) continue;
+    // A closed `<details>` hides its answer in the UA `::details-content` box, not an
+    // element ancestor. Only text runs skip it: overlap and contrast measure painted text,
+    // while the other checks measure the layout a closed details still lays out.
+    if (!element.checkVisibility()) continue;
     const lines = linesOf(element);
     if (lines.length === 0) continue;
     const style = getComputedStyle(element);
@@ -813,9 +818,149 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       fixed,
       contrastBand: contrastBandOf(element),
     });
+    sources.push(element);
   }
 
   /* overlap ------------------------------------------------------------- */
+  interface GlyphInk {
+    readonly fontAscent: number;
+    readonly fontDescent: number;
+    readonly inkAscent: number;
+    readonly inkDescent: number;
+  }
+
+  /**
+   * The ink a character paints, from the font the element asks for. `getClientRects()`
+   * returns the font box, and with a line height under 1 those boxes overlap even when the
+   * glyphs do not; canvas returns the glyph bounds inside the font box.
+   */
+  const glyphInk = (style: CSSStyleDeclaration, display: string): GlyphInk | null => {
+    if (!context || display.trim() === "") return null;
+    const font = style.font !== "" ? style.font : `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // An invalid canvas font shorthand is ignored silently and keeps the previous font.
+    context.font = "1px serif";
+    context.font = font;
+    if (context.font === "1px serif") return null;
+    const measured = context.measureText(display);
+    const fontAscent = measured.fontBoundingBoxAscent;
+    const fontDescent = measured.fontBoundingBoxDescent;
+    const inkAscent = measured.actualBoundingBoxAscent;
+    const inkDescent = measured.actualBoundingBoxDescent;
+    if (![fontAscent, fontDescent, inkAscent, inkDescent].every((value) => Number.isFinite(value))) return null;
+    if (fontAscent <= 0 || fontDescent < 0) return null;
+    return {
+      fontAscent,
+      fontDescent,
+      inkAscent: Math.max(0, Math.min(inkAscent, fontAscent)),
+      inkDescent: Math.max(0, Math.min(inkDescent, fontDescent)),
+    };
+  };
+
+  /** The character a grapheme renders as under the element's text transform. */
+  const displayChar = (value: string, previous: string, transform: string): string => {
+    if (transform === "uppercase") return value.toUpperCase();
+    if (transform === "lowercase") return value.toLowerCase();
+    if (transform === "capitalize" && (previous === "" || previous.trim() === "")) {
+      return value.replace(/\p{L}/u, (letter) => letter.toUpperCase());
+    }
+    return value;
+  };
+
+  // Grapheme clusters keep an accented letter or a joined emoji whole for its ink.
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+  const uprightCache = new WeakMap<Element, boolean>();
+  /**
+   * Whether font metrics can be mapped onto this element's range rectangle: text must run
+   * horizontally, upright, and outside SVG. Vertical or rotated text keeps its whole line
+   * box for overlap, because trimming its font metrics along a sideways rectangle would
+   * drop ink at the ends.
+   */
+  const isUprightHorizontal = (element: Element): boolean => {
+    const cached = uprightCache.get(element);
+    if (cached !== undefined) return cached;
+    let upright = !(element instanceof SVGElement);
+    if (upright) {
+      const writingMode = styleOf(element).writingMode;
+      if (writingMode !== "" && !writingMode.startsWith("horizontal")) upright = false;
+    }
+    for (let node: Element | null = upright ? element : null; node; node = node.parentElement) {
+      const style = styleOf(node);
+      const rotate = style.getPropertyValue("rotate").trim();
+      const scale = style.getPropertyValue("scale").trim();
+      if ((rotate !== "" && rotate !== "none") || scale.startsWith("-")) {
+        upright = false;
+        break;
+      }
+      const transform = style.transform.trim();
+      if (transform === "" || transform === "none") continue;
+      const match = /^matrix\(([^)]+)\)$/.exec(transform);
+      const parts = match?.[1]?.split(",").map((part) => Number(part.trim()));
+      const [a, b, c, d] = parts ?? [];
+      if (
+        a === undefined || b === undefined || c === undefined || d === undefined ||
+        Math.abs(b) > 0.001 || Math.abs(c) > 0.001 || a <= 0 || d <= 0
+      ) {
+        upright = false;
+        break;
+      }
+    }
+    uprightCache.set(element, upright);
+    return upright;
+  };
+
+  const charsCache = new Map<string, Extent[] | null>();
+
+  const measureLineChars = (runIndex: number, line: LineRow): Extent[] | null => {
+    const element = sources[runIndex];
+    if (!element || !isUprightHorizontal(element)) return null;
+    const match = /^(\d+):(\d+)$/.exec(line.run);
+    const node = match?.[1] === undefined ? undefined : element.childNodes[Number(match[1])];
+    const rawIndex = match?.[2] === undefined ? -1 : Number(match[2]);
+    if (!node || node.nodeType !== 3 || rawIndex < 0) return null;
+    const text = node.textContent ?? "";
+    const style = styleOf(element);
+    const range = document.createRange();
+    range.selectNode(node);
+    const rawLine = [...range.getClientRects()][rawIndex];
+    if (!rawLine) return null;
+    const lineDoc = extentOf(rawLine);
+    const chars: Extent[] = [];
+    let previous = "";
+    for (const { segment, index } of segmenter.segment(text)) {
+      const display = displayChar(segment, previous, style.textTransform);
+      previous = segment;
+      if (segment.trim() === "") continue;
+      range.setStart(node, index);
+      range.setEnd(node, index + segment.length);
+      const rects = [...range.getClientRects()].filter((rect) =>
+        Math.abs(rect.top - rawLine.top) <= 1 && rect.width > 0.5 && rect.height > 0.5,
+      );
+      if (rects.length === 0) continue;
+      const ink = glyphInk(style, display);
+      if (ink === null) return null;
+      const scale = (lineDoc.bottom - lineDoc.top) / (ink.fontAscent + ink.fontDescent);
+      const inkTop = lineDoc.top + (ink.fontAscent - ink.inkAscent) * scale;
+      const inkBottom = lineDoc.bottom - (ink.fontDescent - ink.inkDescent) * scale;
+      if (inkBottom - inkTop <= 1) continue;
+      for (const rect of rects) {
+        const box = extentOf(rect);
+        const visible = clipContent(element, { left: box.left, top: inkTop, right: box.right, bottom: inkBottom }, scrollerElement);
+        if (isEmptyExtent(visible)) continue;
+        chars.push(visible);
+      }
+    }
+    return chars;
+  };
+
+  const charsOfLine = (runIndex: number, line: LineRow): Extent[] | null => {
+    const key = `${runIndex}\u0000${line.run}`;
+    if (charsCache.has(key)) return charsCache.get(key) ?? null;
+    const measured = measureLineChars(runIndex, line);
+    charsCache.set(key, measured);
+    return measured;
+  };
+
   // Element boxes overlap constantly and mean nothing: a card's box covers its own
   // children. Glyph rectangles are what a reader sees collide.
   const overlaps: OverlapRow[] = [];
@@ -830,19 +975,32 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (a.key === b.key) continue;
       for (const lineA of a.lines) {
         for (const lineB of b.lines) {
-          if (lineA.y > lineB.y + lineB.h || lineB.y > lineA.y + lineA.h) continue;
-          const overlapW = Math.min(lineA.x + lineA.w, lineB.x + lineB.w) - Math.max(lineA.x, lineB.x);
-          const overlapH = Math.min(lineA.y + lineA.h, lineB.y + lineB.h) - Math.max(lineA.y, lineB.y);
+          const boxW = Math.min(lineA.x + lineA.w, lineB.x + lineB.w) - Math.max(lineA.x, lineB.x);
+          const boxH = Math.min(lineA.y + lineA.h, lineB.y + lineB.h) - Math.max(lineA.y, lineB.y);
           // Two pixels in both directions: a sub-pixel touch is antialiasing, not a print.
-          if (overlapW <= 2 || overlapH <= 2) continue;
-          const key = `${a.key}|${b.key}|${Math.round(overlapW)}x${Math.round(overlapH)}`;
+          if (boxW <= 2 || boxH <= 2) continue;
+          const charsA = charsOfLine(first, lineA);
+          const charsB = charsOfLine(second, lineB);
+          if (charsA !== null && charsB !== null) {
+            // Line boxes touching is not ink touching: require a pair of characters sharing
+            // horizontal space whose ink also shares vertical space. The reported size is the
+            // line-box intersection: it shows how much of the two lines collides.
+            const meets = charsA.some((charA) =>
+              charsB.some((charB) =>
+                Math.min(charA.right, charB.right) - Math.max(charA.left, charB.left) > 2 &&
+                Math.min(charA.bottom, charB.bottom) - Math.max(charA.top, charB.top) > 2,
+              ),
+            );
+            if (!meets) continue;
+          }
+          const key = `${a.key}|${b.key}|${Math.round(boxW)}x${Math.round(boxH)}`;
           if (seen.has(key)) continue;
           seen.add(key);
           overlaps.push({
             first: `${a.selector} "${a.text.slice(0, 20)}"`,
             second: `${b.selector} "${b.text.slice(0, 20)}"`,
-            overlapW: Math.round(overlapW),
-            overlapH: Math.round(overlapH),
+            overlapW: Math.round(boxW),
+            overlapH: Math.round(boxH),
           });
         }
       }
