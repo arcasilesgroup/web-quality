@@ -1,12 +1,13 @@
 // Layer 3 declares what this project measures: `web-floor.config.*` carries the base URL,
-// the route list, the widths and the optional storage state of a signed-in session, and
-// nothing else. The engine reads it when the command line names no target, and a flag always
-// wins over it.
+// the route list, the widths, the optional storage state of a signed-in session, and the
+// opt-in design pass with its allowed places, and nothing else. The engine reads it when the
+// command line names no target, and a flag always wins over it.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isHttpUrl } from "./args.ts";
+import { CHECKS, DESIGN_RULES, type DesignException, type DesignRule } from "./types.ts";
 
 export interface FloorConfig {
   readonly base?: string;
@@ -14,11 +15,17 @@ export interface FloorConfig {
   readonly widths?: number[];
   /** The project's own Playwright storage state, holding session cookies; never credentials. */
   readonly storageState?: string;
+  /** Whether the opt-in design pass runs; absent means off. */
+  readonly design?: boolean;
+  /** Allowed places of the design pass: the check, the place and a reason for each. */
+  readonly exceptions?: DesignException[];
 }
 
 const CONFIG_NAMES = ["web-floor.config.json", "web-floor.config.js", "web-floor.config.mjs", "web-floor.config.ts"];
 
-const DECLARED_KEYS = ["base", "routes", "widths", "storageState"] as const;
+const DECLARED_KEYS = ["base", "routes", "widths", "storageState", "design", "exceptions"] as const;
+
+const EXCEPTION_KEYS = ["check", "place", "reason"] as const;
 
 const lettersOf = (key: string): string => key.toLowerCase().replace(/[^a-z]/g, "");
 
@@ -80,6 +87,55 @@ function readBase(value: unknown, file: string): string | null {
   return value;
 }
 
+function readDesign(value: unknown, file: string): boolean | null {
+  if (value === undefined) return null;
+  if (typeof value !== "boolean") {
+    throw new Error(`${file}: design takes true or false, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+const carries = (list: readonly string[], value: string): boolean => list.includes(value);
+
+function readException(value: unknown, index: number, file: string): DesignException {
+  const at = `exceptions[${index}]`;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${file}: ${at} takes { check, place, reason }, got ${JSON.stringify(value)}`);
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (carries(EXCEPTION_KEYS, key)) continue;
+    throw new Error(`${file}: ${at}.${key} is not a key an exception declares (${EXCEPTION_KEYS.join(", ")})`);
+  }
+  const check = record["check"];
+  if (typeof check !== "string" || check === "") {
+    throw new Error(`${file}: ${at}.check takes one of the nine design checks (${DESIGN_RULES.join(", ")}), got ${JSON.stringify(check)}`);
+  }
+  if (check !== "design" && carries(CHECKS, check)) {
+    throw new Error(`${file}: ${at} names the floor "${check}"; the floors take no exception`);
+  }
+  if (!carries(DESIGN_RULES, check)) {
+    throw new Error(`${file}: ${at}.check "${check}" is not one of the nine design checks (${DESIGN_RULES.join(", ")})`);
+  }
+  const place = record["place"];
+  if (typeof place !== "string" || place.trim() === "") {
+    throw new Error(`${file}: ${at}.place takes a CSS selector naming where the check stays silent, got ${JSON.stringify(place)}`);
+  }
+  const reason = record["reason"];
+  if (typeof reason !== "string" || reason.trim() === "") {
+    throw new Error(`${file}: ${at} declares no reason; every exception names the check, the place and why the place is allowed`);
+  }
+  return { check: check as DesignRule, place, reason };
+}
+
+function readExceptions(value: unknown, file: string): DesignException[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) {
+    throw new Error(`${file}: exceptions takes an array of { check, place, reason }, got ${JSON.stringify(value)}`);
+  }
+  return value.map((entry, index) => readException(entry, index, file));
+}
+
 function readRoutes(value: unknown, file: string): string[] | null {
   if (value === undefined) return null;
   if (!Array.isArray(value)) {
@@ -95,7 +151,9 @@ function readRoutes(value: unknown, file: string): string[] | null {
 
 function readValue(value: unknown, file: string): FloorConfig {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${file}: a config is an object of base, routes, widths and storageState, got ${JSON.stringify(value)}`);
+    throw new Error(
+      `${file}: a config is an object of base, routes, widths, storageState, design and exceptions, got ${JSON.stringify(value)}`,
+    );
   }
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
@@ -108,11 +166,15 @@ function readValue(value: unknown, file: string): FloorConfig {
   const routes = readRoutes(record["routes"], file);
   const widths = record["widths"] === undefined ? null : readWidths(record["widths"], file);
   const storageState = readStorageState(record["storageState"], file);
+  const design = readDesign(record["design"], file);
+  const exceptions = readExceptions(record["exceptions"], file);
   return {
     ...(base === null ? {} : { base }),
     ...(routes === null ? {} : { routes }),
     ...(widths === null ? {} : { widths }),
     ...(storageState === null ? {} : { storageState }),
+    ...(design === null ? {} : { design }),
+    ...(exceptions === null ? {} : { exceptions }),
   };
 }
 

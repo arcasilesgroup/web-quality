@@ -5,16 +5,17 @@
 import type { Browser, Page } from "playwright-core";
 import { axeFindings } from "./axe.ts";
 import { axeSource, openBrowser } from "./browser.ts";
-import { collectLayout, type LayoutData, type RunRow } from "./collect.ts";
+import { collectDesignMotion, collectLayout, type LayoutData, type RunRow } from "./collect.ts";
 import { contrastFindings } from "./contrast.ts";
 import { decodePng } from "./png.ts";
 import { resolveLinks } from "./links.ts";
-import { alignmentFindings, linkFindings, overlapFindings, reflowFindings, targetFindings, tokenFindings } from "./rules.ts";
+import { alignmentFindings, designFindings, linkFindings, overlapFindings, reflowFindings, targetFindings, tokenFindings } from "./rules.ts";
 import {
-  CHECKS,
+  DEFAULT_CHECKS,
   REFLOW_WIDTH,
   TEXT_RUN_CEILING,
   type CheckName,
+  type DesignException,
   type Finding,
   type FloorOptions,
   type FloorResult,
@@ -48,6 +49,13 @@ interface Settings {
   readonly tokenColours: ReadonlySet<string> | null;
   /** The project's storage state path, or null when the run is anonymous. */
   readonly storageState: string | null;
+  /** The design pass's allowed places from web-floor.config; read only when the pass is on. */
+  readonly exceptions: readonly DesignException[];
+}
+
+/** The exceptions sent to the page: only the check and the place are read there. */
+function designSettings(settings: Settings) {
+  return settings.checks.has("design") ? { exceptions: settings.exceptions } : null;
 }
 
 function anchors(data: LayoutData): TextAnchor[] {
@@ -434,7 +442,37 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
     // Reveals, lazy images and late fonts all settle before anything is sampled or coloured.
     await settle(page, true);
 
-    const data = await page.evaluate(collectLayout, { colours: settings.tokenColours !== null, maxTextRuns: TEXT_RUN_CEILING });
+    const design = designSettings(settings);
+    if (design !== null && design.exceptions.length > 0) {
+      // A selector the browser cannot parse is a configuration error, not a silent pass.
+      const refused = await page.evaluate((places) => {
+        for (const place of places) {
+          try {
+            document.createDocumentFragment().querySelector(place);
+          } catch {
+            return place;
+          }
+        }
+        return null;
+      }, design.exceptions.map((exception) => exception.place));
+      if (refused !== null) throw new Error(`web-floor.config declares a design exception place the browser cannot parse as a selector: "${refused}"`);
+    }
+    const data = await page.evaluate(collectLayout, {
+      colours: settings.tokenColours !== null,
+      maxTextRuns: TEXT_RUN_CEILING,
+      design,
+    });
+    // Endless motion is sampled under normal motion preferences, then the reduced preference
+    // is put back for the rest of the measurement.
+    let motionRows: Awaited<ReturnType<typeof collectDesignMotion>> = [];
+    if (design !== null) {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      try {
+        motionRows = await page.evaluate(collectDesignMotion, design);
+      } finally {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+      }
+    }
     const findings: Finding[] = [];
     const consumers = (["overlap", "contrast"] as const).filter((check) => settings.checks.has(check));
     if (data.unmeasuredRuns > 0 && consumers.length > 0) {
@@ -455,6 +493,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
       findings.push(...linkFindings(data, await resolveLinks(page, data.links, data.url), where));
     }
     if (settings.checks.has("vitals")) findings.push(...vitalsFindings(vitals, where));
+    if (design !== null) findings.push(...designFindings([...data.design, ...motionRows], where));
     if (settings.checks.has("axe") && settings.axe) {
       findings.push(...(await axeFindings(page, settings.axe, { ...where, forcedColours: false })));
       await page.emulateMedia({ forcedColors: "active" });
@@ -506,7 +545,7 @@ async function measureReflow(browser: Browser, target: FloorTarget, settings: Se
  * per page costs more than the measurement does.
  */
 export async function runFloor(options: FloorOptions): Promise<FloorResult> {
-  const checks = new Set<CheckName>(options.checks ?? CHECKS);
+  const checks = new Set<CheckName>(options.checks ?? DEFAULT_CHECKS);
   const settings: Settings = {
     checks,
     contrastLevel: options.contrastLevel ?? "aa",
@@ -516,6 +555,7 @@ export async function runFloor(options: FloorOptions): Promise<FloorResult> {
         ? null
         : new Set(options.tokens.map((colour) => colour.toLowerCase())),
     storageState: options.storageState ?? null,
+    exceptions: options.exceptions ?? [],
   };
   if (options.targets.length === 0) throw new Error("no page to measure");
   if (options.widths.length === 0) throw new Error("no width to measure at");

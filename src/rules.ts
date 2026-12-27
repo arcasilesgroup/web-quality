@@ -2,7 +2,7 @@
 // and returns findings, so the wording can be tested on its own and the page pass stays
 // a pure measurement.
 
-import type { ClippedRow, LayoutData, PaintedColour } from "./collect.ts";
+import type { ClippedRow, DesignRow, LayoutData, PaintedColour } from "./collect.ts";
 import { TARGET_SIZE, type Finding } from "./types.ts";
 
 export interface Where {
@@ -141,6 +141,62 @@ export function tokenFindings(colours: readonly PaintedColour[], tokens: Readonl
     });
   }
   return findings;
+}
+
+/** Every design finding is a warning: the pass reports what a project may prefer, never what
+ *  a standard requires, so no design finding stops a merge. */
+export function designFindings(rows: readonly DesignRow[], where: Where): Finding[] {
+  return rows.map((row) => ({
+    check: "design" as const,
+    page: where.page,
+    width: where.width,
+    severity: "warning" as const,
+    message: designMessage(row),
+  }));
+}
+
+function designMessage(row: DesignRow): string {
+  switch (row.rule) {
+    case "capitals":
+      switch (row.kind) {
+        case "styled":
+          return `capitals: ${row.selector} shows "${row.text}" in capitals (text-transform: uppercase)`;
+        case "typed":
+          return `capitals: ${row.selector} has "${row.text}" typed in capitals`;
+        case "number":
+          return `capitals: ${row.selector} shows the zero-padded number "${row.text}"`;
+        case "label":
+          return `capitals: ${row.selector} shows "${row.text}" as a label above the heading "${row.heading}"`;
+      }
+      break;
+    case "separators":
+      return `separators: ${row.selector} joins words with "${row.separator}" in "${row.text}"`;
+    case "nested-borders":
+      return `nested-borders: ${row.selector} is a bordered box inside the bordered ${row.outer}`;
+    case "side-stripe":
+      return `side-stripe: ${row.selector} has a coloured stripe along its ${row.side} edge`;
+    case "decoration":
+      switch (row.kind) {
+        case "gradient":
+          return `decoration: ${row.selector} paints a gradient (${row.detail})`;
+        case "glow":
+          return `decoration: ${row.selector} casts a glow (${row.detail})`;
+        case "motion-decoration":
+          return `decoration: ${row.selector} runs the endless animation "${row.detail}"`;
+        case "motion-live":
+          return `decoration: ${row.selector} runs the endless animation "${row.detail}" to show a live state`;
+      }
+      break;
+    case "heading-spacing":
+      return `heading-spacing: ${row.selector} "${row.text}" sits ${row.above}px from the text above and ${row.below}px from its own text`;
+    case "control-heights":
+      return `control-heights: ${row.selector} holds controls ${row.heights.map((height) => `${height}px`).join(", ")} tall side by side (${row.labels.map((label) => `"${label}"`).join(", ")})`;
+    case "selection-weight":
+      return `selection-weight: ${row.selector} "${row.text}" changes weight from ${row.resting} to ${row.selected} when selected`;
+    case "filled-buttons":
+      return `filled-buttons: ${row.count} filled buttons share one screen (${row.labels.map((label) => `"${label}"`).join(", ")})`;
+  }
+  throw new Error(`unknown design row: ${JSON.stringify(row)}`);
 }
 
 /** Controls a finger cannot hit, named with the box it actually got. A native control is a

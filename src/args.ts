@@ -2,7 +2,7 @@
 // which passes. Nothing here touches a browser or a file, so every refusal below is a
 // test in `tests/args.test.ts` rather than a run somebody has to remember to try.
 
-import { CHECKS, CHECK_SUMMARY, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
+import { CHECKS, CHECK_SUMMARY, DEFAULT_CHECKS, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
 import { BINARIES, BINARY, PRODUCT_NAME } from "./version.ts";
 
 export interface Cli {
@@ -13,6 +13,10 @@ export interface Cli {
   /** Whether `--widths` named them, which the config is not allowed to override. */
   widthsGiven: boolean;
   checks: CheckName[];
+  /** Whether `--checks` named them, which the config's design switch does not override. */
+  checksGiven: boolean;
+  /** Whether `--design` turned the opt-in pass on. */
+  design: boolean;
   level: "aa" | "aaa";
   json: string | null;
   baseline: string | null;
@@ -43,7 +47,8 @@ export const OPTIONS: readonly Option[] = [
   { flag: "--base", value: "<url>", helps: ["measure routes of a running server (serve the BUILD, not a dev server)"], measure: false },
   { flag: "--routes", value: "<path…>", helps: ["routes to measure with --base (default: /)"], measure: true },
   { flag: "--widths", value: "<px…>", helps: [`viewport widths (default: ${DEFAULT_WIDTHS.join(" ")})`], measure: true },
-  { flag: "--checks", value: "<name…>", helps: ["passes to run (default: all of them)"], measure: true },
+  { flag: "--checks", value: "<name…>", helps: ["passes to run (default: every pass except the opt-in design pass)"], measure: true },
+  { flag: "--design", helps: ["turn on the opt-in design pass, whose findings are warnings that stop no merge"], measure: true },
   { flag: "--aaa", helps: ["hold text to AAA (7:1, or 4.5:1 when large) instead of AA"], measure: true },
   { flag: "--json", value: "<path>", helps: ["every finding, and each page's pass, width and text anchors, as JSON"], measure: true },
   {
@@ -84,8 +89,11 @@ Checks
 ${CHECKS.map((check) => `  ${check.padEnd(13)} ${CHECK_SUMMARY[check]}`).join("\n")}
 
 A web-floor.config.* in the working directory is read on every run: its storage state always,
-its base URL and routes when no target is named, and its widths unless --widths is given. A
-flag overrides only the field it names.
+its base URL and routes when no target is named, its widths unless --widths is given, and its
+design switch and exceptions. The design pass is off unless --design, --checks design or
+design: true in the config turns it on, and --checks overrides the config's switch. Its findings
+are warnings: they are printed and counted, and they stop no merge. A flag overrides only the
+field it names.
 
 Exit codes
   0  nothing to fix — a warning to confirm does not fail the run
@@ -144,7 +152,9 @@ export function parseArgs(argv: readonly string[]): Cli {
     routes: [],
     widths: [...DEFAULT_WIDTHS],
     widthsGiven: false,
-    checks: [...CHECKS],
+    checks: [...DEFAULT_CHECKS],
+    checksGiven: false,
+    design: false,
     level: "aa",
     json: null,
     baseline: null,
@@ -167,8 +177,10 @@ export function parseArgs(argv: readonly string[]): Cli {
     else if (flag.name === "widths") {
       cli.widths = flag.values.map(Number);
       cli.widthsGiven = true;
-    } else if (flag.name === "checks") cli.checks = flag.values as CheckName[];
-    else if (flag.name === "dir") cli.dir = flag.values[0] ?? null;
+    } else if (flag.name === "checks") {
+      cli.checks = flag.values as CheckName[];
+      cli.checksGiven = true;
+    } else if (flag.name === "dir") cli.dir = flag.values[0] ?? null;
     else if (flag.name === "base") cli.base = flag.values[0] ?? null;
     else if (flag.name === "json") cli.json = flag.values[0] ?? null;
     else if (flag.name === "baseline") cli.baseline = flag.values[0] ?? null;
@@ -181,6 +193,7 @@ export function parseArgs(argv: readonly string[]): Cli {
       pending = null;
       const name = argument.slice(2);
       if (name === "aaa") cli.level = "aaa";
+      else if (name === "design") cli.design = true;
       else if (name === "help") cli.help = true;
       else if (name === "version") cli.version = true;
       else if (name === "quiet") cli.quiet = true;
@@ -196,6 +209,8 @@ export function parseArgs(argv: readonly string[]): Cli {
     }
   }
   if (pending !== null) apply(pending);
+  // Turning the pass on adds it to the passes that run; it takes no pass away.
+  if (cli.design && !cli.checks.includes("design")) cli.checks = [...cli.checks, "design"];
   return cli;
 }
 

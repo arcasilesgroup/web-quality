@@ -220,6 +220,10 @@ async function main(): Promise<number> {
     if (config.routes !== undefined && cli.routes.length === 0 && cli.dir === null) cli.routes = config.routes;
     if (config.widths !== undefined && !cli.widthsGiven) cli.widths = config.widths;
     if (config.storageState !== undefined) storageState = config.storageState;
+    // The config turns the opt-in design pass on only when the command line did not pick the passes itself.
+    if (config.design === true && !cli.checksGiven && !cli.checks.includes("design")) {
+      cli.checks = [...cli.checks, "design"];
+    }
   }
   validateArgs(cli);
   const baseline = cli.baseline === null ? null : { file: cli.baseline, pages: readBaseline(cli.baseline) };
@@ -229,6 +233,7 @@ async function main(): Promise<number> {
     contrastLevel: cli.level,
     tokens: cli.tokens === null ? null : readTokenColours(cli.tokens),
     storageState,
+    exceptions: config?.exceptions ?? [],
     onPage: (report: PageReport) => printPage(report, cli.quiet),
   };
   let result: FloorResult;

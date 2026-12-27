@@ -28,7 +28,7 @@ const root = resolve(import.meta.dir, "..");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string; bin: Record<string, string> };
 const installed = Object.entries(manifest.bin);
 const ALL_FLAGS = [
-  "--dir", "--base", "--routes", "--widths", "--checks", "--aaa", "--json", "--baseline", "--tokens", "--quiet", "--version", "--help",
+  "--dir", "--base", "--routes", "--widths", "--checks", "--design", "--aaa", "--json", "--baseline", "--tokens", "--quiet", "--version", "--help",
 ];
 
 let home: string;
@@ -112,6 +112,6 @@ describe("the tree and the usage page", () => {
 
   test("measure lists the flags that qualify a URL, not the ones that name another target", () => {
     const flags = tree("web-quality", "--help", "--json").commands[0]?.flags.map((flag) => flag.name);
-    expect(flags).toEqual(["--routes", "--widths", "--checks", "--aaa", "--json", "--baseline", "--tokens", "--quiet"]);
+    expect(flags).toEqual(["--routes", "--widths", "--checks", "--design", "--aaa", "--json", "--baseline", "--tokens", "--quiet"]);
   });
 });

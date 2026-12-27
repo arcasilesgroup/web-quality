@@ -8,6 +8,9 @@
 // are applied in the page because they need the same numbers the measurement does; the
 // wording of a finding is put together outside, where it is testable without a browser.
 
+// `import type` is erased: the function shipped to the page still closes over nothing.
+import type { DesignException, DesignRule } from "./types.ts";
+
 /** A rectangle in CSS pixels and document coordinates. */
 export interface Box {
   readonly x: number;
@@ -86,6 +89,99 @@ export interface PaintedColour {
   readonly alpha: number;
 }
 
+/** A capitals finding: capitals on styled text, typed all-capitals, a 01 number, or a label over a heading. */
+export interface CapitalsRow {
+  readonly rule: "capitals";
+  readonly selector: string;
+  readonly kind: "styled" | "typed" | "number";
+  readonly text: string;
+}
+
+export interface LabelOverHeadingRow {
+  readonly rule: "capitals";
+  readonly selector: string;
+  readonly kind: "label";
+  readonly text: string;
+  readonly heading: string;
+}
+
+export interface SeparatorRow {
+  readonly rule: "separators";
+  readonly selector: string;
+  readonly text: string;
+  readonly separator: string;
+}
+
+export interface NestedBordersRow {
+  readonly rule: "nested-borders";
+  readonly selector: string;
+  /** The bordered ancestor box, described so a reader can find it. */
+  readonly outer: string;
+}
+
+export interface SideStripeRow {
+  readonly rule: "side-stripe";
+  readonly selector: string;
+  readonly side: "left" | "right";
+}
+
+export interface DecorationRow {
+  readonly rule: "decoration";
+  readonly selector: string;
+  /** Motion that shows a live state is reported apart from decoration. */
+  readonly kind: "gradient" | "glow" | "motion-decoration" | "motion-live";
+  readonly detail: string;
+}
+
+export interface HeadingSpacingRow {
+  readonly rule: "heading-spacing";
+  readonly selector: string;
+  readonly text: string;
+  readonly above: number;
+  readonly below: number;
+}
+
+export interface ControlHeightsRow {
+  readonly rule: "control-heights";
+  readonly selector: string;
+  readonly heights: readonly number[];
+  readonly labels: readonly string[];
+}
+
+export interface SelectionWeightRow {
+  readonly rule: "selection-weight";
+  readonly selector: string;
+  readonly text: string;
+  readonly resting: number;
+  readonly selected: number;
+}
+
+export interface FilledButtonsRow {
+  readonly rule: "filled-buttons";
+  readonly selector: string;
+  readonly count: number;
+  readonly labels: readonly string[];
+}
+
+/** One observation of the opt-in design pass: what was seen, never whether it is good. */
+export type DesignRow =
+  | CapitalsRow
+  | LabelOverHeadingRow
+  | SeparatorRow
+  | NestedBordersRow
+  | SideStripeRow
+  | DecorationRow
+  | HeadingSpacingRow
+  | ControlHeightsRow
+  | SelectionWeightRow
+  | FilledButtonsRow;
+
+/** The design pass's settings, sent to the page only when the pass is on. */
+export interface DesignSettings {
+  /** Allowed places from web-floor.config: the check, the selector and the project's reason. */
+  readonly exceptions: readonly DesignException[];
+}
+
 /** The page's scrolling container: the window, or a page-level inner scroller. */
 export interface ScrollBox {
   readonly inner: boolean;
@@ -114,6 +210,8 @@ export interface LayoutData {
   readonly ids: readonly string[];
   /** Every colour the page paints, with alpha, or empty unless it was asked for. */
   readonly colours: readonly PaintedColour[];
+  /** What the design pass saw, or empty when the pass is off, unless it was asked for. */
+  readonly design: readonly DesignRow[];
 }
 
 export interface CollectSettings {
@@ -123,6 +221,8 @@ export interface CollectSettings {
   readonly maxTextRuns: number;
   /** Resolve the page-level scroller only, returning empty measurements. */
   readonly selectionOnly?: boolean;
+  /** The opt-in design pass's exceptions, or absent/null when the pass is off. */
+  readonly design?: DesignSettings | null;
 }
 
 /** The measurement pass for one page: what the browser actually laid out and painted. */
@@ -768,6 +868,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       links: [],
       ids: [],
       colours: [],
+      design: [],
     };
   }
 
@@ -1331,6 +1432,486 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (probeFrame) (probeFrame as HTMLIFrameElement).remove();
   }
 
+  /* design pass ----------------------------------------------------------- */
+  // The opt-in design pass: nine rules about what the page looks like. The page only reports
+  // what it saw; every judgement, and the exceptions a project declares in web-floor.config,
+  // are applied through the exceptions passed in and the wording built outside.
+  const designRows: DesignRow[] = [];
+  const designSettings = settings.design ?? null;
+  if (designSettings !== null) {
+    const exceptions = designSettings.exceptions;
+    const shownElements = walkedElements.filter((element) => isShown(element));
+    const visibleElements = shownElements.filter((element) => !isDecorative(element));
+    const shownSet = new Set(shownElements);
+    const classTokensOf = (element: Element): string[] =>
+      (typeof element.className === "string" ? element.className : element.getAttribute("class") ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    const exempt = (rule: DesignRule, element: Element | null): boolean => {
+      if (element === null) return false;
+      for (const exception of exceptions) {
+        if (exception.check !== rule) continue;
+        if (element.closest(exception.place) !== null) return true;
+      }
+      return false;
+    };
+    const ownTextOf = (element: Element): string =>
+      [...element.childNodes]
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.textContent ?? "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+    const inSvg = (element: Element): boolean => element.closest("svg") !== null;
+    const inCode = (element: Element): boolean => element.closest("code, pre, kbd, samp") !== null;
+    const inHeading = (element: Element): boolean => element.closest("h1, h2, h3, h4, h5, h6") !== null;
+    const truncate = (value: string, limit: number): string => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+    const chromaOf = (value: string): number => {
+      const colour = readColour(value);
+      return Math.max(colour.r, colour.g, colour.b) - Math.min(colour.r, colour.g, colour.b);
+    };
+    const isVivid = (value: string): boolean => readColour(value).alpha > 0.1 && chromaOf(value) > 40;
+    const samePainted = (first: string, second: string): boolean => {
+      const a = readColour(first);
+      const b = readColour(second);
+      return a.r === b.r && a.g === b.g && a.b === b.b && Math.round(a.alpha * 1000) === Math.round(b.alpha * 1000);
+    };
+    const borderSides = (element: Element): boolean[] => {
+      const style = styleOf(element);
+      return (["top", "right", "bottom", "left"] as const).map((side) => {
+        const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+        const line = style.getPropertyValue(`border-${side}-style`);
+        const colour = style.getPropertyValue(`border-${side}-color`);
+        return width >= 0.5 && line !== "none" && line !== "hidden" && readColour(colour).alpha > 0.05;
+      });
+    };
+    const fourBorders = (element: Element): boolean => borderSides(element).every(Boolean);
+    const boxOf = (element: Element): DOMRect => element.getBoundingClientRect();
+    const isControl = (element: Element): boolean =>
+      element.matches("button, input, select, textarea, a, summary, label, [role=button], [role=tab], [role=checkbox], [role=radio], [role=switch]");
+    const isKeycap = (element: Element): boolean =>
+      element.closest("kbd") !== null || classTokensOf(element).some((token) => /(?:^|[-_])(kbd|keycap)$/i.test(token));
+    const inChart = (element: Element): boolean =>
+      element.closest("svg, canvas, figure, [role='img'], [data-chart], [class*='chart'], [class*='graph']") !== null ||
+      classTokensOf(element).some((token) => /(?:^|[-_])(bar|bars)$/i.test(token));
+    const hasMask = (style: CSSStyleDeclaration): boolean => {
+      const image = style.getPropertyValue("mask-image");
+      const webkit = style.getPropertyValue("-webkit-mask-image");
+      return (image !== "" && image !== "none") || (webkit !== "" && webkit !== "none");
+    };
+    const shadowLengths = (part: string, colour: string): number[] =>
+      (part.replace(colour, "").match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+
+    /* 1. capitals, zero-padded numbers and labels over headings ------ */
+    // A word made of initials is not a style choice: ACID, CI/CD and HTTP are typed capitals.
+    const acronymOnly = (value: string): boolean => {
+      const tokens = value.split(/\s+/).filter((token) => /\p{L}/u.test(token));
+      return (
+        tokens.length > 0 &&
+        tokens.every((token) => {
+          const bare = token.replace(/[^\p{L}\p{N}]/gu, "");
+          return bare.length >= 1 && bare.length <= 5 && bare === bare.toUpperCase() && bare !== bare.toLowerCase();
+        })
+      );
+    };
+    const typedControlLike = (element: Element, text: string): boolean => {
+      if (
+        element.closest(
+          "button, label, th, summary, dt, legend, option, [role=button], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=menuitem]",
+        ) !== null
+      ) {
+        return true;
+      }
+      const anchor = element.closest("a");
+      return anchor === element && ownTextOf(anchor) === text;
+    };
+    for (const element of visibleElements) {
+      if (inSvg(element) || inCode(element)) continue;
+      const text = ownTextOf(element);
+      if (text === "") continue;
+      const style = styleOf(element);
+      const upperStyle = style.textTransform === "uppercase";
+      const letters = text.replace(/[^\p{L}]/gu, "");
+      const shown = upperStyle ? text.toUpperCase() : text;
+      if (letters.length >= 4) {
+        if (upperStyle && !acronymOnly(shown)) {
+          if (!exempt("capitals", element)) {
+            designRows.push({ rule: "capitals", selector: labelOf(element), kind: "styled", text: truncate(text, 48) });
+          }
+        } else if (!upperStyle && letters === letters.toUpperCase() && letters !== letters.toLowerCase() && !acronymOnly(shown)) {
+          const words = shown.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+          if ((words.length === 1 || typedControlLike(element, text)) && !exempt("capitals", element)) {
+            designRows.push({ rule: "capitals", selector: labelOf(element), kind: "typed", text: truncate(text, 48) });
+          }
+        }
+      }
+      if (/^0\d[.)]?$/.test(text) && !exempt("capitals", element)) {
+        designRows.push({ rule: "capitals", selector: labelOf(element), kind: "number", text });
+      }
+    }
+    const headings = visibleElements.filter(
+      (element) => /^h[1-3]$/i.test(element.tagName) && !inSvg(element) && !inCode(element) && ownTextOf(element) !== "",
+    );
+    for (const heading of headings) {
+      const headingBox = boxOf(heading);
+      const headingSize = Number.parseFloat(styleOf(heading).fontSize);
+      const above = visibleElements
+        .filter((other) => other !== heading && !heading.contains(other) && !other.contains(heading))
+        .filter((other) => (heading.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING) !== 0)
+        .filter((other) => ownTextOf(other) !== "" && other.closest("nav, button, a") === null)
+        .map((other) => ({ other, box: boxOf(other) }))
+        .filter(({ box }) => box.bottom <= headingBox.top + 4 && headingBox.top - box.bottom < 40 && Math.abs(box.left - headingBox.left) < 60)
+        .filter(({ other }) => {
+          const text = (other.textContent ?? "").trim();
+          return text.length > 0 && text.length <= 48 && Number.parseFloat(styleOf(other).fontSize) <= headingSize * 0.6;
+        })
+        .pop();
+      if (above === undefined) continue;
+      if (exempt("capitals", above.other) || exempt("capitals", heading)) continue;
+      designRows.push({
+        rule: "capitals",
+        selector: labelOf(above.other),
+        kind: "label",
+        text: truncate((above.other.textContent ?? "").trim(), 48),
+        heading: truncate(ownTextOf(heading), 48),
+      });
+    }
+
+    /* 2. separator characters between words -------------------------- */
+    for (const element of visibleElements) {
+      if (inSvg(element) || inCode(element)) continue;
+      const text = ownTextOf(element);
+      if (text === "") continue;
+      const separator = /[·|•]/.exec(text)?.[0];
+      if (separator === undefined) continue;
+      if (!/\S\s*[·|•]\s*\S/.test(text) && !/^[·|•]$/.test(text)) continue;
+      if (inHeading(element)) {
+        const parts = text.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
+        if (parts.length >= 2 && parts.every((part) => part.split(/\s+/).filter(Boolean).length >= 2)) continue;
+      }
+      if (exempt("separators", element)) continue;
+      designRows.push({ rule: "separators", selector: labelOf(element), text: truncate(text, 64), separator });
+    }
+
+    /* 3. a border inside a border ------------------------------------ */
+    const bordered = new Set<Element>(
+      shownElements.filter(
+        (element) =>
+          element !== document.body &&
+          element !== documentElement &&
+          !inSvg(element) &&
+          !isKeycap(element) &&
+          !inCode(element) &&
+          !inChart(element) &&
+          !/^(?:td|th|tr|thead|tbody|tfoot)$/i.test(element.tagName) &&
+          boxOf(element).height >= 16 &&
+          fourBorders(element),
+      ),
+    );
+    for (const element of bordered) {
+      if (isControl(element)) continue;
+      let outer: Element | null = element.parentElement;
+      while (outer !== null && !bordered.has(outer)) outer = outer.parentElement;
+      if (outer === null) continue;
+      if (exempt("nested-borders", element)) continue;
+      designRows.push({ rule: "nested-borders", selector: labelOf(element), outer: describe(outer) });
+    }
+
+    /* 4. a coloured stripe along one side of a row ------------------- */
+    const stripeSides = new Map<Element, Set<string>>();
+    const addStripe = (element: Element, side: "left" | "right"): void => {
+      const seen = stripeSides.get(element) ?? new Set<string>();
+      if (seen.has(side)) return;
+      seen.add(side);
+      stripeSides.set(element, seen);
+      if (exempt("side-stripe", element)) return;
+      designRows.push({ rule: "side-stripe", selector: labelOf(element), side });
+    };
+    for (const element of shownElements) {
+      if (inSvg(element) || inChart(element) || inCode(element)) continue;
+      const box = boxOf(element);
+      if (box.width <= 60 || box.height < 24) continue;
+      const style = styleOf(element);
+      const sides = borderSides(element);
+      const leftWidth = Number.parseFloat(style.borderLeftWidth) || 0;
+      const rightWidth = Number.parseFloat(style.borderRightWidth) || 0;
+      if (sides[3] && !sides[0] && !sides[1] && !sides[2] && leftWidth >= 2 && isVivid(style.borderLeftColor)) {
+        addStripe(element, "left");
+      }
+      if (sides[1] && !sides[0] && !sides[2] && !sides[3] && rightWidth >= 2 && isVivid(style.borderRightColor)) {
+        addStripe(element, "right");
+      }
+      for (const pseudo of ["::before", "::after"] as const) {
+        const q = getComputedStyle(element, pseudo);
+        if (q.content === "none" || q.display === "none" || q.position !== "absolute") continue;
+        const qw = Number.parseFloat(q.width) || 0;
+        const qh = Number.parseFloat(q.height) || 0;
+        if (qw < 2 || qw > 6 || qh < box.height * 0.5) continue;
+        if (!isVivid(q.backgroundColor)) continue;
+        const left = Number.parseFloat(q.left);
+        const right = Number.parseFloat(q.right);
+        if (Number.isFinite(left) && left <= 2) addStripe(element, "left");
+        else if (Number.isFinite(right) && right <= 2) addStripe(element, "right");
+      }
+      if (style.boxShadow !== "none") {
+        for (const part of style.boxShadow.split(/,(?![^(]*\))/)) {
+          if (!/\binset\b/.test(part)) continue;
+          const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
+          if (colour === "" || !isVivid(colour)) continue;
+          const lengths = shadowLengths(part, colour);
+          const dx = lengths[0] ?? 0;
+          const dy = lengths[1] ?? 0;
+          const blur = lengths[2] ?? 0;
+          if (blur > 0 || Math.abs(dy) >= 1 || Math.abs(dx) < 2) continue;
+          addStripe(element, dx > 0 ? "left" : "right");
+        }
+      }
+    }
+    // A thin box pinned to a side of its row is the same stripe, drawn as a child.
+    for (const element of shownElements) {
+      if (inSvg(element) || inChart(element) || inCode(element)) continue;
+      if (styleOf(element).position !== "absolute") continue;
+      const parent = element.parentElement;
+      if (parent === null || !shownSet.has(parent)) continue;
+      const childBox = boxOf(element);
+      const parentBox = boxOf(parent);
+      if (parentBox.width <= 60 || parentBox.height < 24 || parentBox.height >= 400) continue;
+      if (childBox.width < 2 || childBox.width > 6 || childBox.height < parentBox.height * 0.5) continue;
+      if (ownTextOf(element) !== "" || !isVivid(styleOf(element).backgroundColor)) continue;
+      if (exempt("side-stripe", element)) continue;
+      if (Math.abs(childBox.left - parentBox.left) <= 2) addStripe(parent, "left");
+      if (Math.abs(childBox.right - parentBox.right) <= 2) addStripe(parent, "right");
+    }
+
+    /* 5. gradients, glows and endless motion (decorative part) -------- */
+    const photos = shownElements
+      .filter((element) => /^(?:img|video|picture|canvas)$/i.test(element.tagName))
+      .map((element) => boxOf(element));
+    const photoAt = (box: DOMRect): boolean =>
+      photos.some((photo) => {
+        const w = Math.min(box.right, photo.right) - Math.max(box.left, photo.left);
+        const h = Math.min(box.bottom, photo.bottom) - Math.max(box.top, photo.top);
+        return w > 0 && h > 0 && w * h > 0.3 * box.width * box.height;
+      });
+    const distinctStops = (image: string): number => {
+      const stops = [...image.matchAll(/(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)|#[0-9a-f]{3,8}/gi)].map((match) => match[0]);
+      const colours = new Set(
+        stops.map((stop) => {
+          const colour = readColour(stop);
+          return `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`;
+        }),
+      );
+      return colours.size;
+    };
+    const visibleGradient = (element: Element, image: string): boolean => {
+      if (!/gradient\(/i.test(image)) return false;
+      if (element.matches("select")) return false;
+      if (/url\(/i.test(image)) return false;
+      if (distinctStops(image) < 2) return false;
+      if (hasMask(styleOf(element))) return false;
+      return !photoAt(boxOf(element));
+    };
+    for (const element of shownElements) {
+      if (inSvg(element) || inCode(element)) continue;
+      const style = styleOf(element);
+      if (visibleGradient(element, style.backgroundImage) && !exempt("decoration", element)) {
+        designRows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(style.backgroundImage, 80) });
+      }
+      for (const pseudo of ["::before", "::after"] as const) {
+        const q = getComputedStyle(element, pseudo);
+        if (q.content === "none" || q.display === "none" || q.visibility === "hidden") continue;
+        if (hasMask(q)) continue;
+        if (q.backgroundImage !== "none" && /gradient\(/i.test(q.backgroundImage) && distinctStops(q.backgroundImage) >= 2 && !/url\(/i.test(q.backgroundImage) && !photoAt(boxOf(element)) && !exempt("decoration", element)) {
+          designRows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(`${pseudo} ${q.backgroundImage}`, 80) });
+        }
+      }
+      for (const shadow of [style.boxShadow, style.textShadow]) {
+        if (shadow === "none" || shadow === "") continue;
+        for (const part of shadow.split(/,(?![^(]*\))/)) {
+          const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
+          if (colour === "" || !isVivid(colour)) continue;
+          const lengths = shadowLengths(part, colour);
+          const dx = lengths[0] ?? 0;
+          const dy = lengths[1] ?? 0;
+          const blur = lengths[2] ?? 0;
+          if (blur >= 6 && Math.abs(dx) < 1 && Math.abs(dy) < 1 && !exempt("decoration", element)) {
+            designRows.push({ rule: "decoration", selector: labelOf(element), kind: "glow", detail: truncate(part.trim(), 80) });
+          }
+        }
+      }
+    }
+
+    /* 6. a heading nearer the text above than its own ----------------- */
+    for (const heading of visibleElements) {
+      if (!/^h[1-3]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
+      if (ownTextOf(heading) === "" || /^h1$/i.test(heading.tagName)) continue;
+      const headingBox = boxOf(heading);
+      const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
+      if (root === null) continue;
+      let before = Number.POSITIVE_INFINITY;
+      let after = Number.POSITIVE_INFINITY;
+      for (const other of walkedElements) {
+        if (other === heading || other.contains(heading) || heading.contains(other) || !root.contains(other)) continue;
+        const hasInk = ownTextOf(other) !== "" || /^(?:img|input|button|video)$/i.test(other.tagName);
+        if (!hasInk || !isShown(other) || isDecorative(other)) continue;
+        const box = boxOf(other);
+        if (box.right <= headingBox.left || box.left >= headingBox.right) continue;
+        if (box.bottom <= headingBox.top + 1) before = Math.min(before, headingBox.top - box.bottom);
+        if (box.top >= headingBox.bottom - 1) after = Math.min(after, box.top - headingBox.bottom);
+      }
+      if (!Number.isFinite(before) || !Number.isFinite(after) || after <= 8) continue;
+      if (before >= after * 1.5 - 1) continue;
+      if (exempt("heading-spacing", heading)) continue;
+      designRows.push({
+        rule: "heading-spacing",
+        selector: labelOf(heading),
+        text: truncate(ownTextOf(heading), 40),
+        above: Math.round(before),
+        below: Math.round(after),
+      });
+    }
+
+    /* 7. unequal heights of neighbouring controls --------------------- */
+    const CONTROL_SURFACE = "button, a, input, select, textarea, [role=button], [role=tab]";
+    for (const parent of visibleElements) {
+      if (inSvg(parent) || inCode(parent)) continue;
+      const kids = [...parent.children].filter(
+        (child) => child.matches(CONTROL_SURFACE) && shownSet.has(child) && !exempt("control-heights", child),
+      );
+      if (kids.length < 2) continue;
+      const surfaced = kids.filter((child) => {
+        const style = styleOf(child);
+        return readColour(style.backgroundColor).alpha > 0.02 || fourBorders(child);
+      });
+      if (surfaced.length < 2) continue;
+      const first = surfaced[0];
+      if (first === undefined) continue;
+      const firstBox = boxOf(first);
+      const row = surfaced.filter((child) => {
+        const box = boxOf(child);
+        return Math.abs((box.top + box.bottom) / 2 - (firstBox.top + firstBox.bottom) / 2) < 6;
+      });
+      if (row.length < 2) continue;
+      const heights = row.map((child) => Math.round(boxOf(child).height * 10) / 10);
+      const tallest = Math.max(...heights);
+      const shortest = Math.min(...heights);
+      if (tallest - shortest <= 1) continue;
+      designRows.push({
+        rule: "control-heights",
+        selector: labelOf(parent),
+        heights,
+        labels: row.map((child) => truncate((child.textContent ?? "").trim() || child.getAttribute("aria-label") || child.tagName.toLowerCase(), 24)),
+      });
+    }
+
+    /* 8. weight change on selection ----------------------------------- */
+    const SELECTED =
+      '[aria-selected="true"], [aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-checked="true"], [data-state="active"], [data-state="selected"], [data-selected="true"], :checked';
+    for (const element of visibleElements) {
+      if (inSvg(element) || inCode(element)) continue;
+      let selected = false;
+      try {
+        selected = element.matches(SELECTED);
+      } catch {
+        selected = false;
+      }
+      if (!selected || exempt("selection-weight", element)) continue;
+      const parent = element.parentElement;
+      if (parent === null) continue;
+      const sibling = [...parent.children].find(
+        (candidate) => candidate !== element && candidate.tagName === element.tagName && isShown(candidate),
+      );
+      if (sibling === undefined) continue;
+      const resting = Number.parseInt(styleOf(sibling).fontWeight, 10) || 400;
+      const chosen = Number.parseInt(styleOf(element).fontWeight, 10) || 400;
+      if (resting === chosen) continue;
+      designRows.push({
+        rule: "selection-weight",
+        selector: labelOf(element),
+        text: truncate(ownTextOf(element) || (element.textContent ?? "").trim(), 40),
+        resting,
+        selected: chosen,
+      });
+    }
+
+    /* 9. more than one filled button per screen ----------------------- */
+    const FILLED_CONTROL = "button, a, [role=button], input[type=button], input[type=submit], input[type=reset]";
+    const groundOf = (element: Element): string => {
+      for (let node: Element | null = element.parentElement; node !== null; node = node.parentElement) {
+        const background = styleOf(node).backgroundColor;
+        if (readColour(background).alpha > 0.9) return background;
+      }
+      return "rgb(255, 255, 255)";
+    };
+    const filled: { element: Element; box: DOMRect; text: string; colour: string }[] = [];
+    for (const element of visibleElements) {
+      if (!element.matches(FILLED_CONTROL) || inSvg(element) || inCode(element)) continue;
+      if (inHeading(element) || element.querySelector("h1, h2, h3, h4, h5, h6") !== null) continue;
+      const style = styleOf(element);
+      if (Number.parseFloat(style.fontSize) >= 24) continue;
+      const raw = (element.textContent ?? "").trim() || (element instanceof HTMLInputElement ? element.value.trim() : "");
+      if (raw === "") continue;
+      const background = style.backgroundColor;
+      if (readColour(background).alpha <= 0.9) continue;
+      if (samePainted(background, groundOf(element))) continue;
+      if (exempt("filled-buttons", element)) continue;
+      const box = boxOf(element);
+      if (box.height < 24 || box.height >= 90) continue;
+      const colour = readColour(background);
+      filled.push({
+        element,
+        box,
+        text: truncate(raw, 24),
+        colour: `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`,
+      });
+    }
+    const byColour = new Map<string, { element: Element; box: DOMRect; text: string; colour: string }[]>();
+    for (const item of filled) {
+      const group = byColour.get(item.colour) ?? [];
+      group.push(item);
+      byColour.set(item.colour, group);
+    }
+    for (const group of byColour.values()) {
+      if (group.length < 2) continue;
+      const sorted = [...group].sort((first, second) => first.box.top - second.box.top);
+      let cluster: typeof sorted = [];
+      let clusterTop = 0;
+      let clusterBottom = 0;
+      const flush = (): void => {
+        const head = cluster[0];
+        if (cluster.length > 1 && head !== undefined) {
+          designRows.push({
+            rule: "filled-buttons",
+            selector: labelOf(head.element),
+            count: cluster.length,
+            labels: cluster.map((item) => item.text),
+          });
+        }
+        cluster = [];
+      };
+      for (const item of sorted) {
+        if (cluster.length === 0) {
+          cluster = [item];
+          clusterTop = item.box.top;
+          clusterBottom = item.box.bottom;
+          continue;
+        }
+        const nextBottom = Math.max(clusterBottom, item.box.bottom);
+        if (nextBottom - clusterTop <= viewportHeight) {
+          cluster.push(item);
+          clusterBottom = nextBottom;
+        } else {
+          flush();
+          cluster = [item];
+          clusterTop = item.box.top;
+          clusterBottom = item.box.bottom;
+        }
+      }
+      flush();
+    }
+  }
+
   /* links and anchors ----------------------------------------------------- */
   // Only what the browser itself resolved: a fragment is checked against this page,
   // and the caller checks a page link against the pages it was asked to measure.
@@ -1364,8 +1945,94 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     links,
     ids,
     colours,
+    design: designRows,
   };
 };
 
 /** What the orchestrator hands to `page.evaluate`. */
 export const collectLayout = COLLECT;
+
+/**
+ * The motion half of the design pass, read under normal motion preferences: an endless
+ * animation gated behind `prefers-reduced-motion: no-preference` is invisible under the
+ * reduced preference the rest of the measurement uses, and still an endless animation.
+ * An endless animation that shows a live state is reported apart from decoration.
+ */
+export const collectDesignMotion = (settings: DesignSettings): DesignRow[] => {
+  const rows: DesignRow[] = [];
+  const exceptions = settings.exceptions;
+  const classTokensOf = (element: Element): string[] =>
+    (typeof element.className === "string" ? element.className : element.getAttribute("class") ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+  const exempt = (element: Element): boolean => {
+    for (const exception of exceptions) {
+      if (exception.check !== "decoration") continue;
+      if (element.closest(exception.place) !== null) return true;
+    }
+    return false;
+  };
+  const describeTarget = (element: Element): string => {
+    const tag = element.tagName.toLowerCase();
+    const tokens = classTokensOf(element).slice(0, 2);
+    return tokens.length === 0 ? tag : `${tag}.${tokens.join(".")}`;
+  };
+  const motionLabel = (element: Element): string => {
+    const parts = [describeTarget(element)];
+    for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement && parts.length < 3; node = node.parentElement) {
+      parts.unshift(describeTarget(node));
+    }
+    return parts.join(" > ");
+  };
+  const motionShown = (element: Element): boolean => {
+    const box = element.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return false;
+    for (let node: Element | null = element; node && node !== document.documentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) < 0.05) return false;
+    }
+    return true;
+  };
+  const LIVE_CONTAINER = '[role="status"], [role="progressbar"], [role="alert"], [aria-live], [aria-busy="true"], progress, output';
+  const LIVE_CLASS = /(?:^|[-_])(live|recording|spinner|loader|loading|progress|pending|busy|status)(?:[-_]|$)/i;
+  const LIVE_TEXT = /^(?:live|en vivo|en directo|recording|grabando|loading|cargando|updating|actualizando|\d+\s*%)/i;
+  const showsLiveState = (target: Element): boolean => {
+    if (target.closest(LIVE_CONTAINER) !== null) return true;
+    for (let node: Element | null = target, depth = 0; node !== null && depth < 3; node = node.parentElement, depth += 1) {
+      if (classTokensOf(node).some((token) => LIVE_CLASS.test(token))) return true;
+      // Only the target's own words count: a whole row of copy is not a live label.
+      if (node === target && LIVE_TEXT.test((node.textContent ?? "").trim().slice(0, 32))) return true;
+    }
+    return false;
+  };
+  const animations = typeof document.getAnimations === "function" ? document.getAnimations() : [];
+  for (const animation of animations) {
+    if (animation.playState !== "running") continue;
+    // `Animation.effect` is typed as AnimationEffect; only KeyframeEffect carries its target.
+    const effect = animation.effect as (AnimationEffect & { target?: Element | null }) | null;
+    const timing = effect?.getComputedTiming?.();
+    if (!timing || timing.iterations !== Infinity) continue;
+    const target = effect?.target ?? null;
+    if (!(target instanceof Element)) continue;
+    // SVG internals are decoration inside their own drawing; the drawing itself is reported.
+    const drawing = target.closest("svg");
+    if (drawing !== null && drawing !== target) continue;
+    if (!motionShown(target)) continue;
+    const named = animation as { animationName?: string; id?: string };
+    const name =
+      typeof named.animationName === "string" && named.animationName !== ""
+        ? named.animationName
+        : named.id !== undefined && named.id !== ""
+          ? named.id
+          : "script";
+    if (exempt(target)) continue;
+    rows.push({
+      rule: "decoration",
+      selector: motionLabel(target),
+      kind: showsLiveState(target) ? "motion-live" : "motion-decoration",
+      detail: name,
+    });
+  }
+  return rows;
+};

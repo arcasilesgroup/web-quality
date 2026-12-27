@@ -76,6 +76,7 @@ do on the deployed site; the server stops when the run ends. Each page is named 
 | `tokens` | the colours the page paints, when `--tokens` names a DTCG file; the pass is off without one | every colour the page paints is in the tokens file; a translucent derivation of a declared token is accepted |
 | `vitals` | cumulative layout shift for the load; largest contentful paint reported, never gated | CLS 0 |
 | `axe` | axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, at every width and again in forced colours | axe's own thresholds |
+| `design` | opt-in, off by default: capitals and `01` numbers, separator characters between words, nested borders, a coloured stripe on one side, gradients, glows and endless motion, a heading nearer the text above than its own, unequal heights of neighbouring controls, weight change on selection, and more than one filled button per screen | none: every design finding is a warning to confirm, so it never fails a run |
 
 `--checks <name…>` selects passes; `--widths` defaults to `320 390 820 1440`, and the reflow pass
 always runs at 320 whatever the widths are.
@@ -84,7 +85,7 @@ Every pass reads one collector, which stores at most 4000 runs of text so a path
 cannot hang the pairwise overlap scan. `contrast` and `overlap` are the two passes that read those
 runs, so a page that reaches the ceiling gets a failing `coverage` finding from whichever of them
 this run selected, carrying the cap and the number of runs left unmeasured. The passes that read
-something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe` —
+something else — `links`, `touch-target`, `alignment`, `reflow`, `tokens`, `vitals`, `axe`, `design` —
 measured the whole page and report nothing about the ceiling.
 
 The anchors `--json` writes carry the same numbers under `measurements.truncation` — the runs left
@@ -109,7 +110,8 @@ comparison in silence.
 | `--base <url>` | measure routes of a running server |
 | `--routes <path…>` | routes to measure with `--base` (default: `/`) |
 | `--widths <px…>` | viewport widths (default: `320 390 820 1440`) |
-| `--checks <name…>` | passes to run (default: all of them) |
+| `--checks <name…>` | passes to run (default: every pass except the opt-in `design` pass) |
+| `--design` | turn on the opt-in design pass beside the default passes |
 | `--aaa` | hold text to AAA (7:1, or 4.5:1 when large) instead of AA |
 | `--json <path>` | write every finding, and each page report with the pass that produced it, its width and every run of text |
 | `--baseline <path>` | how many text runs moved since that JSON was written; fails the run only when either side's anchors were cut short by the text-run ceiling |
@@ -132,7 +134,11 @@ takes one, the `value` it expects. The tree and the usage page are read from the
   "base": "http://127.0.0.1:4399/",
   "routes": ["/", "/about", "/pricing"],
   "widths": [390, 1440],
-  "storageState": ".auth/state.json"
+  "storageState": ".auth/state.json",
+  "design": true,
+  "exceptions": [
+    { "check": "side-stripe", "place": ".settings-row", "reason": "the settings list marks the current row" }
+  ]
 }
 ```
 
@@ -143,6 +149,59 @@ by file and by key, with the key that was probably meant, and so is a `base` tha
 http(s) URL — the file is named, not a flag the file's author never typed. The storage state is the
 project's own Playwright session — the cookies a signed-in browser carries, never credentials this
 engine writes — so keep it out of git and never commit it.
+
+## The opt-in design pass
+
+The `design` pass is off unless something turns it on: `--design`, `--checks design`, or
+`"design": true` in `web-floor.config.*`. `--checks` overrides the config's switch. Nothing in the
+code or the default settings names a brand or allows capitals for labels or badges, a gradient or a
+glow; a page with them is reported until the project's own `web-floor.config.*` excuses them.
+
+Every design finding is a `warning` (`warning · design · <page> @<width>px · ...`): it is printed
+and counted, the summary ends `, N warning(s) to confirm`, and the run exits 0. The nine rules
+reported are:
+
+1. **capitals** — text in capitals by `text-transform: uppercase`, text typed in capitals (a single
+word anywhere, or a multi-word label in a control), a zero-padded number such as `01`, and a small
+label over a heading. Acronyms (up to five letters, such as `ACID`), multi-word names typed by
+people outside controls, and words in `code`, `pre`, `kbd`, `samp` or SVG are not reported.
+2. **separators** — `·`, `|` or `•` joining words, with a multi-word heading between two multi-word
+parts left alone.
+3. **nested borders** — a four-sided bordered box inside another; a control, a key cap, code, a
+chart bar and a table cell are left alone.
+4. **side-stripe** — a coloured stripe along one left or right edge: a one-sided border, an
+absolutely positioned `::before` or `::after`, a thin inset shadow, or a thin child box pinned to the
+side of its row at least half the row's height. Only a vivid colour counts.
+5. **decoration** — a gradient of two or more colours, a coloured glow, and endless animations.
+One-colour gradients, photo veils, a `select` arrow, masked elements and chart bars are left alone.
+An endless animation that shows a live state (`role="status"`, `aria-live`, a progress bar, or a
+`live`, `recording`, `spinner`, `loading`, `progress`, `pending`, `busy` or `status` class) is
+reported apart from decoration; animations are read under normal motion preferences, so a loop
+gated behind `prefers-reduced-motion: no-preference` is still reported.
+6. **heading-spacing** — an `h2` or `h3` nearer the text above it than the text it owns below it
+(above under 1.5 times below, with more than 8px below).
+7. **control-heights** — two or more surfaced controls side by side whose heights differ by over
+1px.
+8. **selection-weight** — a selected item (`aria-selected`, `aria-current`, `aria-pressed`,
+`aria-checked`, `data-state`, `:checked`) whose font weight differs from an unselected sibling of
+the same tag.
+9. **filled-buttons** — two or more filled buttons of one colour sharing a screen.
+
+### Exceptions
+
+A project allows a design finding only in its `web-floor.config.*`, naming the check, the place (a
+CSS selector) and a reason. An entry with no reason, an unknown check, or a floor check name is
+refused (exit 2): the floors take no exception. An exception silences only its own check, and only
+for elements inside its selector.
+
+```json
+{
+  "design": true,
+  "exceptions": [
+    { "check": "side-stripe", "place": ".settings-row", "reason": "the settings list marks the current row" }
+  ]
+}
+```
 
 Links are probed in their own anonymous context, so a link such as `/logout` can never act with
 your session.
