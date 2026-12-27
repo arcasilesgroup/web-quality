@@ -89,7 +89,7 @@ export interface PaintedColour {
   readonly alpha: number;
 }
 
-/** A capitals finding: capitals on styled text, typed all-capitals, a 01 number, or a label over a heading. */
+/** A capitals finding: capitals on styled text, typed all-capitals, or a zero-padded 01 number. */
 export interface CapitalsRow {
   readonly rule: "capitals";
   readonly selector: string;
@@ -178,7 +178,7 @@ export type DesignRow =
 
 /** The design pass's settings, sent to the page only when the pass is on. */
 export interface DesignSettings {
-  /** Allowed places from web-floor.config: the check, the selector and the project's reason. */
+  /** Allowed places from web-floor.config: the check and the selector; the reason stays on the config record. */
   readonly exceptions: readonly DesignException[];
 }
 
@@ -210,7 +210,7 @@ export interface LayoutData {
   readonly ids: readonly string[];
   /** Every colour the page paints, with alpha, or empty unless it was asked for. */
   readonly colours: readonly PaintedColour[];
-  /** What the design pass saw, or empty when the pass is off, unless it was asked for. */
+  /** What the design pass saw, or empty when the pass is off. */
   readonly design: readonly DesignRow[];
 }
 
@@ -1433,9 +1433,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   }
 
   /* design pass ----------------------------------------------------------- */
-  // The opt-in design pass: nine rules about what the page looks like. The page only reports
-  // what it saw; every judgement, and the exceptions a project declares in web-floor.config,
-  // are applied through the exceptions passed in and the wording built outside.
+  // The opt-in design pass: nine checks about what the page looks like. The page applies the
+  // project's exceptions and reports what it saw; the wording is built outside, in rules.ts.
   const designRows: DesignRow[] = [];
   const designSettings = settings.design ?? null;
   if (designSettings !== null) {
@@ -1443,6 +1442,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     const shownElements = walkedElements.filter((element) => isShown(element));
     const visibleElements = shownElements.filter((element) => !isDecorative(element));
     const shownSet = new Set(shownElements);
+
+    /* shared helpers ---------------------------------------------------- */
     const classTokensOf = (element: Element): string[] =>
       (typeof element.className === "string" ? element.className : element.getAttribute("class") ?? "")
         .trim()
@@ -1472,6 +1473,19 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       return Math.max(colour.r, colour.g, colour.b) - Math.min(colour.r, colour.g, colour.b);
     };
     const isVivid = (value: string): boolean => readColour(value).alpha > 0.1 && chromaOf(value) > 40;
+    const luminanceOf = (value: string): number => {
+      const { r, g, b } = readColour(value);
+      const channel = (byte: number): number => {
+        const fraction = byte / 255;
+        return fraction <= 0.03928 ? fraction / 12.92 : ((fraction + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const contrastAgainst = (fill: string, ground: string): number => {
+      const first = luminanceOf(fill);
+      const second = luminanceOf(ground);
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+    };
     const samePainted = (first: string, second: string): boolean => {
       const a = readColour(first);
       const b = readColour(second);
@@ -1492,18 +1506,85 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       element.matches("button, input, select, textarea, a, summary, label, [role=button], [role=tab], [role=checkbox], [role=radio], [role=switch]");
     const isKeycap = (element: Element): boolean =>
       element.closest("kbd") !== null || classTokensOf(element).some((token) => /(?:^|[-_])(kbd|keycap)$/i.test(token));
-    const inChart = (element: Element): boolean =>
-      element.closest("svg, canvas, figure, [role='img'], [data-chart], [class*='chart'], [class*='graph']") !== null ||
-      classTokensOf(element).some((token) => /(?:^|[-_])(bar|bars)$/i.test(token));
+    const CHART_CLASS = /(?:^|[-_])(chart|charts|graph|graphs)(?:[-_]|$)/i;
+    const isChartNamed = (element: Element): boolean =>
+      element.matches("svg, canvas, [role='img'], [data-chart]") ||
+      classTokensOf(element).some((token) => CHART_CLASS.test(token)) ||
+      (element.tagName === "FIGURE" && element.querySelector("svg, canvas") !== null);
+    const inChart = (element: Element): boolean => {
+      for (let node: Element | null = element; node !== null; node = node.parentElement) {
+        if (isChartNamed(node)) return true;
+      }
+      return false;
+    };
     const hasMask = (style: CSSStyleDeclaration): boolean => {
       const image = style.getPropertyValue("mask-image");
       const webkit = style.getPropertyValue("-webkit-mask-image");
       return (image !== "" && image !== "none") || (webkit !== "" && webkit !== "none");
     };
-    const shadowLengths = (part: string, colour: string): number[] =>
-      (part.replace(colour, "").match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+    interface ShadowPart {
+      readonly inset: boolean;
+      readonly colour: string;
+      readonly dx: number;
+      readonly dy: number;
+      readonly blur: number;
+      readonly raw: string;
+    }
+    const shadowParts = (shadow: string): ShadowPart[] =>
+      shadow === "none" || shadow === ""
+        ? []
+        : shadow.split(/,(?![^(]*\))/).map((part) => {
+            const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
+            const lengths = colour === "" ? [] : (part.replace(colour, "").match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+            return {
+              inset: /\binset\b/.test(part),
+              colour,
+              dx: lengths[0] ?? 0,
+              dy: lengths[1] ?? 0,
+              blur: lengths[2] ?? 0,
+              raw: part.trim(),
+            };
+          });
+    const paintedPseudo = (style: CSSStyleDeclaration): boolean =>
+      style.content !== "none" &&
+      style.content !== "normal" &&
+      style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number.parseFloat(style.opacity || "1") > 0.05;
+    const photos = shownElements
+      .filter((element) => /^(?:img|video|picture|canvas)$/i.test(element.tagName) || /url\(/i.test(styleOf(element).backgroundImage))
+      .map((element) => boxOf(element));
+    const photoAt = (box: DOMRect): boolean =>
+      photos.some((photo) => {
+        const w = Math.min(box.right, photo.right) - Math.max(box.left, photo.left);
+        const h = Math.min(box.bottom, photo.bottom) - Math.max(box.top, photo.top);
+        return w > 0 && h > 0 && w * h > 0.3 * box.width * box.height;
+      });
+    const distinctStops = (image: string): number => {
+      const stops = [...image.matchAll(/(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)|#[0-9a-f]{3,8}/gi)].map((match) => match[0]);
+      const colours = new Set(
+        stops.map((stop) => {
+          const colour = readColour(stop);
+          return `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`;
+        }),
+      );
+      return colours.size;
+    };
+    const plainGradient = (image: string): boolean => /gradient\(/i.test(image) && !/url\(/i.test(image) && distinctStops(image) >= 2;
+    const inkElements = visibleElements
+      .map((element) => {
+        const own = ownTextOf(element);
+        return {
+          element,
+          own,
+          full: (element.textContent ?? "").trim(),
+          box: boxOf(element),
+          hasInk: own !== "" || /^(?:img|input|button|video)$/i.test(element.tagName),
+        };
+      })
+      .filter((entry) => entry.hasInk);
 
-    /* 1. capitals, zero-padded numbers and labels over headings ------ */
+    /* 1. capitals, zero-padded numbers and labels over headings -------- */
     // A word made of initials is not a style choice: ACID, CI/CD and HTTP are typed capitals.
     const acronymOnly = (value: string): boolean => {
       const tokens = value.split(/\s+/).filter((token) => /\p{L}/u.test(token));
@@ -1526,316 +1607,305 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       const anchor = element.closest("a");
       return anchor === element && ownTextOf(anchor) === text;
     };
-    for (const element of visibleElements) {
-      if (inSvg(element) || inCode(element)) continue;
-      const text = ownTextOf(element);
-      if (text === "") continue;
-      const style = styleOf(element);
-      const upperStyle = style.textTransform === "uppercase";
-      const letters = text.replace(/[^\p{L}]/gu, "");
-      const shown = upperStyle ? text.toUpperCase() : text;
-      if (letters.length >= 4) {
-        if (upperStyle && !acronymOnly(shown)) {
-          if (!exempt("capitals", element)) {
-            designRows.push({ rule: "capitals", selector: labelOf(element), kind: "styled", text: truncate(text, 48) });
+    const labelRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const heading of visibleElements) {
+        if (!/^h[1-3]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
+        const ownHeading = ownTextOf(heading);
+        if (ownHeading === "") continue;
+        const headingBox = boxOf(heading);
+        const headingSize = Number.parseFloat(styleOf(heading).fontSize);
+        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
+        if (root === null) continue;
+        const above = inkElements
+          .filter((entry) => entry.own !== "" && entry.element !== heading && !heading.contains(entry.element) && !entry.element.contains(heading))
+          .filter((entry) => root.contains(entry.element) && entry.element.closest("nav, button, a") === null)
+          .filter(({ box }) => box.bottom <= headingBox.top + 4 && headingBox.top - box.bottom < 40 && Math.abs(box.left - headingBox.left) < 60)
+          .filter((entry) => entry.full.length > 0 && entry.full.length <= 48 && Number.parseFloat(styleOf(entry.element).fontSize) <= headingSize * 0.6)
+          .pop();
+        if (above === undefined) continue;
+        if (exempt("capitals", above.element) || exempt("capitals", heading)) continue;
+        rows.push({
+          rule: "capitals",
+          selector: labelOf(above.element),
+          kind: "label",
+          text: truncate(above.full, 48),
+          heading: truncate(ownHeading, 48),
+        });
+      }
+      return rows;
+    };
+    const capitalRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        const text = ownTextOf(element);
+        if (text === "") continue;
+        const upperStyle = styleOf(element).textTransform === "uppercase";
+        const letters = text.replace(/[^\p{L}]/gu, "");
+        if (upperStyle) {
+          // Styled capitals are a choice whenever the author typed any lowercase letter.
+          if (/\p{Ll}/u.test(text) && !exempt("capitals", element)) {
+            rows.push({ rule: "capitals", selector: labelOf(element), kind: "styled", text: truncate(text, 48) });
           }
-        } else if (!upperStyle && letters === letters.toUpperCase() && letters !== letters.toLowerCase() && !acronymOnly(shown)) {
-          const words = shown.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+        } else if (letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase() && !acronymOnly(text)) {
+          const words = text.split(/\s+/).filter((word) => /\p{L}/u.test(word));
           if ((words.length === 1 || typedControlLike(element, text)) && !exempt("capitals", element)) {
-            designRows.push({ rule: "capitals", selector: labelOf(element), kind: "typed", text: truncate(text, 48) });
+            rows.push({ rule: "capitals", selector: labelOf(element), kind: "typed", text: truncate(text, 48) });
           }
         }
-      }
-      if (/^0\d[.)]?$/.test(text) && !exempt("capitals", element)) {
-        designRows.push({ rule: "capitals", selector: labelOf(element), kind: "number", text });
-      }
-    }
-    const headings = visibleElements.filter(
-      (element) => /^h[1-3]$/i.test(element.tagName) && !inSvg(element) && !inCode(element) && ownTextOf(element) !== "",
-    );
-    for (const heading of headings) {
-      const headingBox = boxOf(heading);
-      const headingSize = Number.parseFloat(styleOf(heading).fontSize);
-      const above = visibleElements
-        .filter((other) => other !== heading && !heading.contains(other) && !other.contains(heading))
-        .filter((other) => (heading.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING) !== 0)
-        .filter((other) => ownTextOf(other) !== "" && other.closest("nav, button, a") === null)
-        .map((other) => ({ other, box: boxOf(other) }))
-        .filter(({ box }) => box.bottom <= headingBox.top + 4 && headingBox.top - box.bottom < 40 && Math.abs(box.left - headingBox.left) < 60)
-        .filter(({ other }) => {
-          const text = (other.textContent ?? "").trim();
-          return text.length > 0 && text.length <= 48 && Number.parseFloat(styleOf(other).fontSize) <= headingSize * 0.6;
-        })
-        .pop();
-      if (above === undefined) continue;
-      if (exempt("capitals", above.other) || exempt("capitals", heading)) continue;
-      designRows.push({
-        rule: "capitals",
-        selector: labelOf(above.other),
-        kind: "label",
-        text: truncate((above.other.textContent ?? "").trim(), 48),
-        heading: truncate(ownTextOf(heading), 48),
-      });
-    }
-
-    /* 2. separator characters between words -------------------------- */
-    for (const element of visibleElements) {
-      if (inSvg(element) || inCode(element)) continue;
-      const text = ownTextOf(element);
-      if (text === "") continue;
-      const separator = /[·|•]/.exec(text)?.[0];
-      if (separator === undefined) continue;
-      if (!/\S\s*[·|•]\s*\S/.test(text) && !/^[·|•]$/.test(text)) continue;
-      if (inHeading(element)) {
-        const parts = text.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
-        if (parts.length >= 2 && parts.every((part) => part.split(/\s+/).filter(Boolean).length >= 2)) continue;
-      }
-      if (exempt("separators", element)) continue;
-      designRows.push({ rule: "separators", selector: labelOf(element), text: truncate(text, 64), separator });
-    }
-
-    /* 3. a border inside a border ------------------------------------ */
-    const bordered = new Set<Element>(
-      shownElements.filter(
-        (element) =>
-          element !== document.body &&
-          element !== documentElement &&
-          !inSvg(element) &&
-          !isKeycap(element) &&
-          !inCode(element) &&
-          !inChart(element) &&
-          !/^(?:td|th|tr|thead|tbody|tfoot)$/i.test(element.tagName) &&
-          boxOf(element).height >= 16 &&
-          fourBorders(element),
-      ),
-    );
-    for (const element of bordered) {
-      if (isControl(element)) continue;
-      let outer: Element | null = element.parentElement;
-      while (outer !== null && !bordered.has(outer)) outer = outer.parentElement;
-      if (outer === null) continue;
-      if (exempt("nested-borders", element)) continue;
-      designRows.push({ rule: "nested-borders", selector: labelOf(element), outer: describe(outer) });
-    }
-
-    /* 4. a coloured stripe along one side of a row ------------------- */
-    const stripeSides = new Map<Element, Set<string>>();
-    const addStripe = (element: Element, side: "left" | "right"): void => {
-      const seen = stripeSides.get(element) ?? new Set<string>();
-      if (seen.has(side)) return;
-      seen.add(side);
-      stripeSides.set(element, seen);
-      if (exempt("side-stripe", element)) return;
-      designRows.push({ rule: "side-stripe", selector: labelOf(element), side });
-    };
-    for (const element of shownElements) {
-      if (inSvg(element) || inChart(element) || inCode(element)) continue;
-      const box = boxOf(element);
-      if (box.width <= 60 || box.height < 24) continue;
-      const style = styleOf(element);
-      const sides = borderSides(element);
-      const leftWidth = Number.parseFloat(style.borderLeftWidth) || 0;
-      const rightWidth = Number.parseFloat(style.borderRightWidth) || 0;
-      if (sides[3] && !sides[0] && !sides[1] && !sides[2] && leftWidth >= 2 && isVivid(style.borderLeftColor)) {
-        addStripe(element, "left");
-      }
-      if (sides[1] && !sides[0] && !sides[2] && !sides[3] && rightWidth >= 2 && isVivid(style.borderRightColor)) {
-        addStripe(element, "right");
-      }
-      for (const pseudo of ["::before", "::after"] as const) {
-        const q = getComputedStyle(element, pseudo);
-        if (q.content === "none" || q.display === "none" || q.position !== "absolute") continue;
-        const qw = Number.parseFloat(q.width) || 0;
-        const qh = Number.parseFloat(q.height) || 0;
-        if (qw < 2 || qw > 6 || qh < box.height * 0.5) continue;
-        if (!isVivid(q.backgroundColor)) continue;
-        const left = Number.parseFloat(q.left);
-        const right = Number.parseFloat(q.right);
-        if (Number.isFinite(left) && left <= 2) addStripe(element, "left");
-        else if (Number.isFinite(right) && right <= 2) addStripe(element, "right");
-      }
-      if (style.boxShadow !== "none") {
-        for (const part of style.boxShadow.split(/,(?![^(]*\))/)) {
-          if (!/\binset\b/.test(part)) continue;
-          const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
-          if (colour === "" || !isVivid(colour)) continue;
-          const lengths = shadowLengths(part, colour);
-          const dx = lengths[0] ?? 0;
-          const dy = lengths[1] ?? 0;
-          const blur = lengths[2] ?? 0;
-          if (blur > 0 || Math.abs(dy) >= 1 || Math.abs(dx) < 2) continue;
-          addStripe(element, dx > 0 ? "left" : "right");
+        if (/^0\d[.)]?$/.test(text) && !exempt("capitals", element)) {
+          rows.push({ rule: "capitals", selector: labelOf(element), kind: "number", text });
         }
       }
-    }
-    // A thin box pinned to a side of its row is the same stripe, drawn as a child.
-    for (const element of shownElements) {
-      if (inSvg(element) || inChart(element) || inCode(element)) continue;
-      if (styleOf(element).position !== "absolute") continue;
-      const parent = element.parentElement;
-      if (parent === null || !shownSet.has(parent)) continue;
-      const childBox = boxOf(element);
-      const parentBox = boxOf(parent);
-      if (parentBox.width <= 60 || parentBox.height < 24 || parentBox.height >= 400) continue;
-      if (childBox.width < 2 || childBox.width > 6 || childBox.height < parentBox.height * 0.5) continue;
-      if (ownTextOf(element) !== "" || !isVivid(styleOf(element).backgroundColor)) continue;
-      if (exempt("side-stripe", element)) continue;
-      if (Math.abs(childBox.left - parentBox.left) <= 2) addStripe(parent, "left");
-      if (Math.abs(childBox.right - parentBox.right) <= 2) addStripe(parent, "right");
-    }
+      rows.push(...labelRows());
+      return rows;
+    };
 
-    /* 5. gradients, glows and endless motion (decorative part) -------- */
-    const photos = shownElements
-      .filter((element) => /^(?:img|video|picture|canvas)$/i.test(element.tagName))
-      .map((element) => boxOf(element));
-    const photoAt = (box: DOMRect): boolean =>
-      photos.some((photo) => {
-        const w = Math.min(box.right, photo.right) - Math.max(box.left, photo.left);
-        const h = Math.min(box.bottom, photo.bottom) - Math.max(box.top, photo.top);
-        return w > 0 && h > 0 && w * h > 0.3 * box.width * box.height;
-      });
-    const distinctStops = (image: string): number => {
-      const stops = [...image.matchAll(/(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)|#[0-9a-f]{3,8}/gi)].map((match) => match[0]);
-      const colours = new Set(
-        stops.map((stop) => {
-          const colour = readColour(stop);
-          return `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`;
-        }),
+    /* 2. separator characters between words ---------------------------- */
+    const separatorRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        const text = ownTextOf(element);
+        if (text === "") continue;
+        const separator = /[·|•]/.exec(text)?.[0];
+        if (separator === undefined) continue;
+        if (!/\S\s*[·|•]\s*\S/.test(text) && !/^[·|•]$/.test(text)) continue;
+        if (inHeading(element)) {
+          const parts = text.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
+          if (parts.length >= 2 && parts.every((part) => part.split(/\s+/).filter(Boolean).length >= 2)) continue;
+        }
+        if (exempt("separators", element)) continue;
+        rows.push({ rule: "separators", selector: labelOf(element), text: truncate(text, 64), separator });
+      }
+      return rows;
+    };
+
+    /* 3. a border inside a border -------------------------------------- */
+    const nestedBorderRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const bordered = new Set<Element>(
+        shownElements.filter(
+          (element) =>
+            element !== document.body &&
+            element !== documentElement &&
+            !inSvg(element) &&
+            !isKeycap(element) &&
+            !inCode(element) &&
+            !inChart(element) &&
+            !/^(?:td|th|tr|thead|tbody|tfoot)$/i.test(element.tagName) &&
+            boxOf(element).height >= 16 &&
+            fourBorders(element),
+        ),
       );
-      return colours.size;
-    };
-    const visibleGradient = (element: Element, image: string): boolean => {
-      if (!/gradient\(/i.test(image)) return false;
-      if (element.matches("select")) return false;
-      if (/url\(/i.test(image)) return false;
-      if (distinctStops(image) < 2) return false;
-      if (hasMask(styleOf(element))) return false;
-      return !photoAt(boxOf(element));
-    };
-    for (const element of shownElements) {
-      if (inSvg(element) || inCode(element)) continue;
-      const style = styleOf(element);
-      if (visibleGradient(element, style.backgroundImage) && !exempt("decoration", element)) {
-        designRows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(style.backgroundImage, 80) });
+      for (const element of bordered) {
+        if (isControl(element)) continue;
+        let outer: Element | null = element.parentElement;
+        while (outer !== null && !bordered.has(outer)) outer = outer.parentElement;
+        if (outer === null) continue;
+        if (exempt("nested-borders", element)) continue;
+        rows.push({ rule: "nested-borders", selector: labelOf(element), outer: describe(outer) });
       }
-      for (const pseudo of ["::before", "::after"] as const) {
-        const q = getComputedStyle(element, pseudo);
-        if (q.content === "none" || q.display === "none" || q.visibility === "hidden") continue;
-        if (hasMask(q)) continue;
-        if (q.backgroundImage !== "none" && /gradient\(/i.test(q.backgroundImage) && distinctStops(q.backgroundImage) >= 2 && !/url\(/i.test(q.backgroundImage) && !photoAt(boxOf(element)) && !exempt("decoration", element)) {
-          designRows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(`${pseudo} ${q.backgroundImage}`, 80) });
+      return rows;
+    };
+
+    /* 4. a coloured stripe along one side of a row --------------------- */
+    const sideStripeRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const stripeSides = new Map<Element, Set<string>>();
+      const addStripe = (element: Element, side: "left" | "right"): void => {
+        const seen = stripeSides.get(element) ?? new Set<string>();
+        if (seen.has(side)) return;
+        seen.add(side);
+        stripeSides.set(element, seen);
+        if (exempt("side-stripe", element)) return;
+        rows.push({ rule: "side-stripe", selector: labelOf(element), side });
+      };
+      for (const element of shownElements) {
+        if (inSvg(element) || inChart(element) || inCode(element)) continue;
+        const box = boxOf(element);
+        if (box.width <= 60 || box.height < 24) continue;
+        const style = styleOf(element);
+        const sides = borderSides(element);
+        const leftWidth = Number.parseFloat(style.borderLeftWidth) || 0;
+        const rightWidth = Number.parseFloat(style.borderRightWidth) || 0;
+        if (sides[3] && leftWidth >= 2 && leftWidth > rightWidth && isVivid(style.borderLeftColor)) addStripe(element, "left");
+        if (sides[1] && rightWidth >= 2 && rightWidth > leftWidth && isVivid(style.borderRightColor)) addStripe(element, "right");
+        for (const pseudo of ["::before", "::after"] as const) {
+          const pseudoStyle = getComputedStyle(element, pseudo);
+          if (!paintedPseudo(pseudoStyle) || pseudoStyle.position !== "absolute") continue;
+          const pseudoWidth = Number.parseFloat(pseudoStyle.width) || 0;
+          const pseudoHeight = Number.parseFloat(pseudoStyle.height) || 0;
+          if (pseudoWidth < 2 || pseudoWidth > 6 || pseudoHeight < box.height * 0.5) continue;
+          if (!isVivid(pseudoStyle.backgroundColor)) continue;
+          const left = Number.parseFloat(pseudoStyle.left);
+          const right = Number.parseFloat(pseudoStyle.right);
+          if (Number.isFinite(left) && left <= 2) addStripe(element, "left");
+          else if (Number.isFinite(right) && right <= 2) addStripe(element, "right");
+        }
+        for (const part of shadowParts(style.boxShadow)) {
+          if (!part.inset || part.colour === "" || !isVivid(part.colour)) continue;
+          if (part.blur > 0 || Math.abs(part.dy) >= 1 || Math.abs(part.dx) < 2) continue;
+          addStripe(element, part.dx > 0 ? "left" : "right");
         }
       }
-      for (const shadow of [style.boxShadow, style.textShadow]) {
-        if (shadow === "none" || shadow === "") continue;
-        for (const part of shadow.split(/,(?![^(]*\))/)) {
-          const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
-          if (colour === "" || !isVivid(colour)) continue;
-          const lengths = shadowLengths(part, colour);
-          const dx = lengths[0] ?? 0;
-          const dy = lengths[1] ?? 0;
-          const blur = lengths[2] ?? 0;
-          if (blur >= 6 && Math.abs(dx) < 1 && Math.abs(dy) < 1 && !exempt("decoration", element)) {
-            designRows.push({ rule: "decoration", selector: labelOf(element), kind: "glow", detail: truncate(part.trim(), 80) });
+      // A thin box pinned to a side of its row is the same stripe, drawn as a child.
+      for (const element of shownElements) {
+        if (inSvg(element) || inChart(element) || inCode(element)) continue;
+        if (styleOf(element).position !== "absolute") continue;
+        const parent = element.parentElement;
+        if (parent === null || !shownSet.has(parent)) continue;
+        const childBox = boxOf(element);
+        const parentBox = boxOf(parent);
+        if (parentBox.width <= 60 || parentBox.height < 24 || parentBox.height >= 400) continue;
+        if (childBox.width < 2 || childBox.width > 6 || childBox.height < parentBox.height * 0.5) continue;
+        if (ownTextOf(element) !== "" || !isVivid(styleOf(element).backgroundColor)) continue;
+        if (exempt("side-stripe", element)) continue;
+        if (Math.abs(childBox.left - parentBox.left) <= 2) addStripe(parent, "left");
+        if (Math.abs(childBox.right - parentBox.right) <= 2) addStripe(parent, "right");
+      }
+      return rows;
+    };
+
+    /* 5. gradients, glows and endless motion (decorative part) --------- */
+    const decorationRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of shownElements) {
+        if (inSvg(element) || inCode(element) || inChart(element) || isKeycap(element)) continue;
+        const style = styleOf(element);
+        const box = boxOf(element);
+        if (plainGradient(style.backgroundImage) && !element.matches("select") && !hasMask(style) && !photoAt(box) && !exempt("decoration", element)) {
+          rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(style.backgroundImage, 80) });
+        }
+        for (const pseudo of ["::before", "::after"] as const) {
+          const pseudoStyle = getComputedStyle(element, pseudo);
+          if (!paintedPseudo(pseudoStyle) || hasMask(pseudoStyle)) continue;
+          if (plainGradient(pseudoStyle.backgroundImage) && !photoAt(box) && !exempt("decoration", element)) {
+            rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(`${pseudo} ${pseudoStyle.backgroundImage}`, 80) });
+          }
+        }
+        for (const shadow of [style.boxShadow, style.textShadow]) {
+          for (const part of shadowParts(shadow)) {
+            if (part.colour === "" || !isVivid(part.colour)) continue;
+            if (part.blur < 6 || Math.abs(part.dx) >= 1 || Math.abs(part.dy) >= 1) continue;
+            if (exempt("decoration", element)) continue;
+            rows.push({ rule: "decoration", selector: labelOf(element), kind: "glow", detail: truncate(part.raw, 80) });
           }
         }
       }
-    }
+      return rows;
+    };
 
-    /* 6. a heading nearer the text above than its own ----------------- */
-    for (const heading of visibleElements) {
-      if (!/^h[1-3]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
-      if (ownTextOf(heading) === "" || /^h1$/i.test(heading.tagName)) continue;
-      const headingBox = boxOf(heading);
-      const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
-      if (root === null) continue;
-      let before = Number.POSITIVE_INFINITY;
-      let after = Number.POSITIVE_INFINITY;
-      for (const other of walkedElements) {
-        if (other === heading || other.contains(heading) || heading.contains(other) || !root.contains(other)) continue;
-        const hasInk = ownTextOf(other) !== "" || /^(?:img|input|button|video)$/i.test(other.tagName);
-        if (!hasInk || !isShown(other) || isDecorative(other)) continue;
-        const box = boxOf(other);
-        if (box.right <= headingBox.left || box.left >= headingBox.right) continue;
-        if (box.bottom <= headingBox.top + 1) before = Math.min(before, headingBox.top - box.bottom);
-        if (box.top >= headingBox.bottom - 1) after = Math.min(after, box.top - headingBox.bottom);
+    /* 6. a heading nearer the text above than its own ------------------ */
+    const headingSpacingRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const heading of visibleElements) {
+        if (!/^h[23]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
+        const ownHeading = ownTextOf(heading);
+        if (ownHeading === "") continue;
+        const headingBox = boxOf(heading);
+        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
+        if (root === null) continue;
+        let before = Number.POSITIVE_INFINITY;
+        let after = Number.POSITIVE_INFINITY;
+        for (const entry of inkElements) {
+          if (entry.element === heading || entry.element.contains(heading) || heading.contains(entry.element) || !root.contains(entry.element)) continue;
+          if (entry.box.right <= headingBox.left || entry.box.left >= headingBox.right) continue;
+          if (entry.box.bottom <= headingBox.top + 1) before = Math.min(before, headingBox.top - entry.box.bottom);
+          if (entry.box.top >= headingBox.bottom - 1) after = Math.min(after, entry.box.top - headingBox.bottom);
+        }
+        if (!Number.isFinite(before) || !Number.isFinite(after) || after <= 8) continue;
+        if (before >= after * 1.5 - 1) continue;
+        if (exempt("heading-spacing", heading)) continue;
+        rows.push({
+          rule: "heading-spacing",
+          selector: labelOf(heading),
+          text: truncate(ownHeading, 40),
+          above: Math.round(before),
+          below: Math.round(after),
+        });
       }
-      if (!Number.isFinite(before) || !Number.isFinite(after) || after <= 8) continue;
-      if (before >= after * 1.5 - 1) continue;
-      if (exempt("heading-spacing", heading)) continue;
-      designRows.push({
-        rule: "heading-spacing",
-        selector: labelOf(heading),
-        text: truncate(ownTextOf(heading), 40),
-        above: Math.round(before),
-        below: Math.round(after),
-      });
-    }
+      return rows;
+    };
 
-    /* 7. unequal heights of neighbouring controls --------------------- */
+    /* 7. unequal heights of neighbouring controls ---------------------- */
     const CONTROL_SURFACE = "button, a, input, select, textarea, [role=button], [role=tab]";
-    for (const parent of visibleElements) {
-      if (inSvg(parent) || inCode(parent)) continue;
-      const kids = [...parent.children].filter(
-        (child) => child.matches(CONTROL_SURFACE) && shownSet.has(child) && !exempt("control-heights", child),
-      );
-      if (kids.length < 2) continue;
-      const surfaced = kids.filter((child) => {
-        const style = styleOf(child);
-        return readColour(style.backgroundColor).alpha > 0.02 || fourBorders(child);
-      });
-      if (surfaced.length < 2) continue;
-      const first = surfaced[0];
-      if (first === undefined) continue;
-      const firstBox = boxOf(first);
-      const row = surfaced.filter((child) => {
-        const box = boxOf(child);
-        return Math.abs((box.top + box.bottom) / 2 - (firstBox.top + firstBox.bottom) / 2) < 6;
-      });
-      if (row.length < 2) continue;
-      const heights = row.map((child) => Math.round(boxOf(child).height * 10) / 10);
-      const tallest = Math.max(...heights);
-      const shortest = Math.min(...heights);
-      if (tallest - shortest <= 1) continue;
-      designRows.push({
-        rule: "control-heights",
-        selector: labelOf(parent),
-        heights,
-        labels: row.map((child) => truncate((child.textContent ?? "").trim() || child.getAttribute("aria-label") || child.tagName.toLowerCase(), 24)),
-      });
-    }
+    const controlHeightRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const parent of visibleElements) {
+        if (inSvg(parent) || inCode(parent)) continue;
+        const kids = [...parent.children].filter(
+          (child) => child.matches(CONTROL_SURFACE) && shownSet.has(child) && !exempt("control-heights", child),
+        );
+        if (kids.length < 2) continue;
+        const surfaced = kids.filter((child) => {
+          const style = styleOf(child);
+          return readColour(style.backgroundColor).alpha > 0.02 || fourBorders(child);
+        });
+        if (surfaced.length < 2) continue;
+        const first = surfaced[0];
+        if (first === undefined) continue;
+        const firstBox = boxOf(first);
+        const row = surfaced.filter((child) => {
+          const box = boxOf(child);
+          return Math.abs((box.top + box.bottom) / 2 - (firstBox.top + firstBox.bottom) / 2) < 6;
+        });
+        if (row.length < 2) continue;
+        const heights = row.map((child) => Math.round(boxOf(child).height * 10) / 10);
+        if (Math.max(...heights) - Math.min(...heights) <= 1) continue;
+        rows.push({
+          rule: "control-heights",
+          selector: labelOf(parent),
+          heights,
+          labels: row.map((child) => truncate((child.textContent ?? "").trim() || child.getAttribute("aria-label") || child.tagName.toLowerCase(), 24)),
+        });
+      }
+      return rows;
+    };
 
-    /* 8. weight change on selection ----------------------------------- */
+    /* 8. weight change on selection ------------------------------------ */
     const SELECTED =
       '[aria-selected="true"], [aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-checked="true"], [data-state="active"], [data-state="selected"], [data-selected="true"], :checked';
-    for (const element of visibleElements) {
-      if (inSvg(element) || inCode(element)) continue;
-      let selected = false;
-      try {
-        selected = element.matches(SELECTED);
-      } catch {
-        selected = false;
+    const selectionWeightRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const restingPeer = (element: Element): Element | undefined => {
+        const unselected = (candidates: Element[]): Element | undefined =>
+          candidates.find(
+            (candidate) =>
+              candidate !== element && candidate.tagName === element.tagName && isShown(candidate) && !candidate.matches(SELECTED),
+          );
+        const parent = element.parentElement;
+        if (parent === null) return undefined;
+        const direct = unselected([...parent.children]);
+        if (direct !== undefined) return direct;
+        for (const neighbour of [parent.previousElementSibling, parent.nextElementSibling]) {
+          if (neighbour === null) continue;
+          const found = unselected([...neighbour.querySelectorAll(element.tagName)]);
+          if (found !== undefined) return found;
+        }
+        return undefined;
+      };
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        if (!element.matches(SELECTED) || exempt("selection-weight", element)) continue;
+        const sibling = restingPeer(element);
+        if (sibling === undefined) continue;
+        const resting = Number.parseInt(styleOf(sibling).fontWeight, 10) || 400;
+        const chosen = Number.parseInt(styleOf(element).fontWeight, 10) || 400;
+        if (resting === chosen) continue;
+        rows.push({
+          rule: "selection-weight",
+          selector: labelOf(element),
+          text: truncate(ownTextOf(element) || (element.textContent ?? "").trim(), 40),
+          resting,
+          selected: chosen,
+        });
       }
-      if (!selected || exempt("selection-weight", element)) continue;
-      const parent = element.parentElement;
-      if (parent === null) continue;
-      const sibling = [...parent.children].find(
-        (candidate) => candidate !== element && candidate.tagName === element.tagName && isShown(candidate),
-      );
-      if (sibling === undefined) continue;
-      const resting = Number.parseInt(styleOf(sibling).fontWeight, 10) || 400;
-      const chosen = Number.parseInt(styleOf(element).fontWeight, 10) || 400;
-      if (resting === chosen) continue;
-      designRows.push({
-        rule: "selection-weight",
-        selector: labelOf(element),
-        text: truncate(ownTextOf(element) || (element.textContent ?? "").trim(), 40),
-        resting,
-        selected: chosen,
-      });
-    }
+      return rows;
+    };
 
-    /* 9. more than one filled button per screen ----------------------- */
+    /* 9. more than one filled button per screen ------------------------ */
     const FILLED_CONTROL = "button, a, [role=button], input[type=button], input[type=submit], input[type=reset]";
     const groundOf = (element: Element): string => {
       for (let node: Element | null = element.parentElement; node !== null; node = node.parentElement) {
@@ -1844,72 +1914,91 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       }
       return "rgb(255, 255, 255)";
     };
-    const filled: { element: Element; box: DOMRect; text: string; colour: string }[] = [];
-    for (const element of visibleElements) {
-      if (!element.matches(FILLED_CONTROL) || inSvg(element) || inCode(element)) continue;
-      if (inHeading(element) || element.querySelector("h1, h2, h3, h4, h5, h6") !== null) continue;
-      const style = styleOf(element);
-      if (Number.parseFloat(style.fontSize) >= 24) continue;
-      const raw = (element.textContent ?? "").trim() || (element instanceof HTMLInputElement ? element.value.trim() : "");
-      if (raw === "") continue;
-      const background = style.backgroundColor;
-      if (readColour(background).alpha <= 0.9) continue;
-      if (samePainted(background, groundOf(element))) continue;
-      if (exempt("filled-buttons", element)) continue;
-      const box = boxOf(element);
-      if (box.height < 24 || box.height >= 90) continue;
-      const colour = readColour(background);
-      filled.push({
-        element,
-        box,
-        text: truncate(raw, 24),
-        colour: `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`,
-      });
-    }
-    const byColour = new Map<string, { element: Element; box: DOMRect; text: string; colour: string }[]>();
-    for (const item of filled) {
-      const group = byColour.get(item.colour) ?? [];
-      group.push(item);
-      byColour.set(item.colour, group);
-    }
-    for (const group of byColour.values()) {
-      if (group.length < 2) continue;
-      const sorted = [...group].sort((first, second) => first.box.top - second.box.top);
-      let cluster: typeof sorted = [];
-      let clusterTop = 0;
-      let clusterBottom = 0;
-      const flush = (): void => {
-        const head = cluster[0];
-        if (cluster.length > 1 && head !== undefined) {
-          designRows.push({
-            rule: "filled-buttons",
-            selector: labelOf(head.element),
-            count: cluster.length,
-            labels: cluster.map((item) => item.text),
-          });
-        }
-        cluster = [];
-      };
-      for (const item of sorted) {
-        if (cluster.length === 0) {
-          cluster = [item];
-          clusterTop = item.box.top;
-          clusterBottom = item.box.bottom;
-          continue;
-        }
-        const nextBottom = Math.max(clusterBottom, item.box.bottom);
-        if (nextBottom - clusterTop <= viewportHeight) {
-          cluster.push(item);
-          clusterBottom = nextBottom;
-        } else {
-          flush();
-          cluster = [item];
-          clusterTop = item.box.top;
-          clusterBottom = item.box.bottom;
-        }
+    const filledButtonRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const filled: { element: Element; box: DOMRect; text: string; colour: string }[] = [];
+      for (const element of visibleElements) {
+        if (!element.matches(FILLED_CONTROL) || inSvg(element) || inCode(element)) continue;
+        if (inHeading(element) || element.querySelector("h1, h2, h3, h4, h5, h6") !== null) continue;
+        const style = styleOf(element);
+        if (Number.parseFloat(style.fontSize) >= 24) continue;
+        const raw = (element.textContent ?? "").trim() || (element instanceof HTMLInputElement ? element.value.trim() : "");
+        if (raw === "") continue;
+        const background = style.backgroundColor;
+        if (readColour(background).alpha <= 0.9) continue;
+        const ground = groundOf(element);
+        if (samePainted(background, ground)) continue;
+        // A filled button is a primary one: a vivid fill, or one that stands out against its ground.
+        if (!isVivid(background) && contrastAgainst(background, ground) < 3) continue;
+        if (exempt("filled-buttons", element)) continue;
+        const box = boxOf(element);
+        if (box.height < 24 || box.height >= 90) continue;
+        const colour = readColour(background);
+        filled.push({
+          element,
+          box,
+          text: truncate(raw, 24),
+          colour: `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`,
+        });
       }
-      flush();
-    }
+      const byColour = new Map<string, { element: Element; box: DOMRect; text: string; colour: string }[]>();
+      for (const item of filled) {
+        const group = byColour.get(item.colour) ?? [];
+        group.push(item);
+        byColour.set(item.colour, group);
+      }
+      for (const group of byColour.values()) {
+        if (group.length < 2) continue;
+        const sorted = [...group].sort((first, second) => first.box.top - second.box.top);
+        let cluster: typeof sorted = [];
+        let clusterTop = 0;
+        let clusterBottom = 0;
+        const flush = (): void => {
+          const head = cluster[0];
+          if (cluster.length > 1 && head !== undefined) {
+            rows.push({
+              rule: "filled-buttons",
+              selector: labelOf(head.element),
+              count: cluster.length,
+              labels: cluster.map((item) => item.text),
+            });
+          }
+          cluster = [];
+        };
+        for (const item of sorted) {
+          if (cluster.length === 0) {
+            cluster = [item];
+            clusterTop = item.box.top;
+            clusterBottom = item.box.bottom;
+            continue;
+          }
+          const nextBottom = Math.max(clusterBottom, item.box.bottom);
+          if (nextBottom - clusterTop <= viewportHeight) {
+            cluster.push(item);
+            clusterBottom = nextBottom;
+          } else {
+            flush();
+            cluster = [item];
+            clusterTop = item.box.top;
+            clusterBottom = item.box.bottom;
+          }
+        }
+        flush();
+      }
+      return rows;
+    };
+
+    designRows.push(
+      ...capitalRows(),
+      ...separatorRows(),
+      ...nestedBorderRows(),
+      ...sideStripeRows(),
+      ...decorationRows(),
+      ...headingSpacingRows(),
+      ...controlHeightRows(),
+      ...selectionWeightRows(),
+      ...filledButtonRows(),
+    );
   }
 
   /* links and anchors ----------------------------------------------------- */
@@ -1996,13 +2085,10 @@ export const collectDesignMotion = (settings: DesignSettings): DesignRow[] => {
   };
   const LIVE_CONTAINER = '[role="status"], [role="progressbar"], [role="alert"], [aria-live], [aria-busy="true"], progress, output';
   const LIVE_CLASS = /(?:^|[-_])(live|recording|spinner|loader|loading|progress|pending|busy|status)(?:[-_]|$)/i;
-  const LIVE_TEXT = /^(?:live|en vivo|en directo|recording|grabando|loading|cargando|updating|actualizando|\d+\s*%)/i;
   const showsLiveState = (target: Element): boolean => {
     if (target.closest(LIVE_CONTAINER) !== null) return true;
     for (let node: Element | null = target, depth = 0; node !== null && depth < 3; node = node.parentElement, depth += 1) {
       if (classTokensOf(node).some((token) => LIVE_CLASS.test(token))) return true;
-      // Only the target's own words count: a whole row of copy is not a live label.
-      if (node === target && LIVE_TEXT.test((node.textContent ?? "").trim().slice(0, 32))) return true;
     }
     return false;
   };

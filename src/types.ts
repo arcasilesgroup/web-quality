@@ -5,7 +5,7 @@
 /** One deterministic pass. A pass measures; it never judges whether a page is good. */
 export type CheckName = "alignment" | "axe" | "contrast" | "design" | "links" | "overlap" | "reflow" | "tokens" | "touch-target" | "vitals";
 
-/** The nine rules of the opt-in design pass. */
+/** The nine checks of the opt-in design pass. */
 export type DesignRule =
   | "capitals"
   | "separators"
@@ -34,7 +34,7 @@ export interface DesignException {
   readonly check: DesignRule;
   /** A CSS selector naming where the check stays silent. */
   readonly place: string;
-  /** Why the place is allowed; a project writes one for every exception and none is refused. */
+  /** Why the place is allowed; an exception with no reason is refused. */
   readonly reason: string;
 }
 
@@ -57,7 +57,7 @@ export const DEFAULT_CHECKS: readonly CheckName[] = CHECKS.filter((check) => che
 export const CHECK_SUMMARY: Readonly<Record<CheckName, string>> = {
   alignment: "containers in one row start reading on the same line",
   contrast: "text against the ground actually painted behind it, sampled from a screenshot",
-  design: "opt-in, off by default: nine design rules, reported as warnings that stop no merge",
+  design: "opt-in, off by default: nine design checks, reported as warnings that stop no merge",
   links: "same-origin links that answer 4xx or 5xx, and anchors no element carries",
   overlap: "glyph rectangles of one element printed over another's",
   tokens: "colours painted on the page that the DTCG tokens file does not define",

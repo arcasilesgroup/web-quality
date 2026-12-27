@@ -2,8 +2,10 @@
 // `web-quality`: measure a page, print what was measured, exit non-zero on a defect.
 //
 // Usage errors (a flag that does not exist, a page that will not open) exit 2; a page
-// that breaks a floor exits 1; a page that breaks nothing exits 0. Nothing is waived and
-// nothing is suppressed: every finding names the page, the width and the measurement.
+// that breaks a floor exits 1; a page that breaks nothing exits 0. The floors take no
+// exception and nothing is suppressed: every floor finding names the page, the width and
+// the measurement. Only the opt-in design pass allows a warning to be silenced, by a
+// project's web-floor.config naming the check, the place and a reason.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";

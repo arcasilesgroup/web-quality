@@ -439,8 +439,6 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
     await settleBeforeVitals(page);
     const vitals = await readVitals(page);
     await walk(page);
-    // Reveals, lazy images and late fonts all settle before anything is sampled or coloured.
-    await settle(page, true);
 
     const design = designSettings(settings);
     if (design !== null && design.exceptions.length > 0) {
@@ -457,13 +455,9 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
       }, design.exceptions.map((exception) => exception.place));
       if (refused !== null) throw new Error(`web-floor.config declares a design exception place the browser cannot parse as a selector: "${refused}"`);
     }
-    const data = await page.evaluate(collectLayout, {
-      colours: settings.tokenColours !== null,
-      maxTextRuns: TEXT_RUN_CEILING,
-      design,
-    });
-    // Endless motion is sampled under normal motion preferences, then the reduced preference
-    // is put back for the rest of the measurement.
+    // Endless motion is sampled under normal motion preferences before the settle and the
+    // collect, so the reduced preference and the settling that follows hold the page still
+    // for the floors.
     let motionRows: Awaited<ReturnType<typeof collectDesignMotion>> = [];
     if (design !== null) {
       await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -473,6 +467,13 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
         await page.emulateMedia({ reducedMotion: "reduce" });
       }
     }
+    // Reveals, lazy images and late fonts all settle before anything is sampled or coloured.
+    await settle(page, true);
+    const data = await page.evaluate(collectLayout, {
+      colours: settings.tokenColours !== null,
+      maxTextRuns: TEXT_RUN_CEILING,
+      design,
+    });
     const findings: Finding[] = [];
     const consumers = (["overlap", "contrast"] as const).filter((check) => settings.checks.has(check));
     if (data.unmeasuredRuns > 0 && consumers.length > 0) {

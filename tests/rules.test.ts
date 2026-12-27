@@ -190,7 +190,7 @@ describe("reflow at 320px", () => {
   });
 });
 
-describe("the nine design rules in words", () => {
+describe("the nine design checks in words", () => {
   const one = (row: DesignRow) => designFindings([row], where);
 
   test("each finding is a warning of the design pass, on the page and width measured", () => {

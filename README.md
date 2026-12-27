@@ -1,9 +1,10 @@
 # @arcasiles/web-quality
 
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
-finger actually gets, the links that do not answer. No model, no telemetry, no opinion about your
-design — the requests it starts are one navigation per page and width it measures plus one for the
-reflow pass, a HEAD per same-origin page link at each width (a GET when the server answers 405),
+finger actually gets, the links that do not answer. No model and no telemetry; the floors hold
+to WCAG numbers, and the opt-in design pass states plainly what it saw for a person to confirm
+or except — the requests it starts are one navigation per page and width it measures plus one for
+the reflow pass, a HEAD per same-origin page link at each width (a GET when the server answers 405),
 and the one-time download of its pinned browser on a machine that does not hold it yet. The page
 itself loads whatever it references, third-party scripts and fonts included, as it does in any
 browser.
@@ -30,7 +31,8 @@ on the day this was run; the page changes, and so do they.
 
 Exit code `0` means nothing to fix, `1` means at least one defect, `2` means the command line or
 the page could not be read. Every finding names the page, the width, the measurement and the floor
-it missed. Nothing is waived and nothing is suppressed.
+it missed. The floors are never waived and nothing is suppressed; only a project's
+`web-floor.config.*` can allow a design warning, naming the check, the place and a reason.
 
 ## Install
 
@@ -76,7 +78,7 @@ do on the deployed site; the server stops when the run ends. Each page is named 
 | `tokens` | the colours the page paints, when `--tokens` names a DTCG file; the pass is off without one | every colour the page paints is in the tokens file; a translucent derivation of a declared token is accepted |
 | `vitals` | cumulative layout shift for the load; largest contentful paint reported, never gated | CLS 0 |
 | `axe` | axe-core's WCAG 2.0, 2.1 and 2.2 A and AA rules, at every width and again in forced colours | axe's own thresholds |
-| `design` | opt-in, off by default: capitals and `01` numbers, separator characters between words, nested borders, a coloured stripe on one side, gradients, glows and endless motion, a heading nearer the text above than its own, unequal heights of neighbouring controls, weight change on selection, and more than one filled button per screen | none: every design finding is a warning to confirm, so it never fails a run |
+| `design` | opt-in, off by default: capitals and `01` numbers, separator characters between words, nested borders, a coloured stripe on one side, gradients, glows and endless motion, heading spacing, unequal heights of neighbouring controls, weight change on selection, and more than one filled button per screen | none: every design finding is a warning to confirm, so it never fails a run |
 
 `--checks <name…>` selects passes; `--widths` defaults to `320 390 820 1440`, and the reflow pass
 always runs at 320 whatever the widths are.
@@ -150,6 +152,9 @@ http(s) URL — the file is named, not a flag the file's author never typed. The
 project's own Playwright session — the cookies a signed-in browser carries, never credentials this
 engine writes — so keep it out of git and never commit it.
 
+Links are probed in their own anonymous context, so a link such as `/logout` can never act with
+your session.
+
 ## The opt-in design pass
 
 The `design` pass is off unless something turns it on: `--design`, `--checks design`, or
@@ -158,34 +163,37 @@ code or the default settings names a brand or allows capitals for labels or badg
 glow; a page with them is reported until the project's own `web-floor.config.*` excuses them.
 
 Every design finding is a `warning` (`warning · design · <page> @<width>px · ...`): it is printed
-and counted, the summary ends `, N warning(s) to confirm`, and the run exits 0. The nine rules
-reported are:
+and counted, the summary ends `, N warning(s) to confirm`, and the run exits 0. The nine checks are:
 
-1. **capitals** — text in capitals by `text-transform: uppercase`, text typed in capitals (a single
-word anywhere, or a multi-word label in a control), a zero-padded number such as `01`, and a small
-label over a heading. Acronyms (up to five letters, such as `ACID`), multi-word names typed by
-people outside controls, and words in `code`, `pre`, `kbd`, `samp` or SVG are not reported.
-2. **separators** — `·`, `|` or `•` joining words, with a multi-word heading between two multi-word
+1. `capitals` — text in capitals by `text-transform: uppercase` when the source holds a lowercase
+letter, text typed in capitals (a single word anywhere, or a multi-word label in a control), a
+zero-padded number such as `01`, and a small label over a heading. Acronyms (up to five letters,
+such as `ACID`), multi-word names typed by people outside controls, and words in `code`, `pre`,
+`kbd`, `samp` or SVG are not reported. A label belongs only to a heading in its own section,
+article, main or dialog.
+2. `separators` — `·`, `|` or `•` joining words, with a multi-word heading between two multi-word
 parts left alone.
-3. **nested borders** — a four-sided bordered box inside another; a control, a key cap, code, a
-chart bar and a table cell are left alone.
-4. **side-stripe** — a coloured stripe along one left or right edge: a one-sided border, an
-absolutely positioned `::before` or `::after`, a thin inset shadow, or a thin child box pinned to the
-side of its row at least half the row's height. Only a vivid colour counts.
-5. **decoration** — a gradient of two or more colours, a coloured glow, and endless animations.
-One-colour gradients, photo veils, a `select` arrow, masked elements and chart bars are left alone.
-An endless animation that shows a live state (`role="status"`, `aria-live`, a progress bar, or a
-`live`, `recording`, `spinner`, `loading`, `progress`, `pending`, `busy` or `status` class) is
-reported apart from decoration; animations are read under normal motion preferences, so a loop
-gated behind `prefers-reduced-motion: no-preference` is still reported.
-6. **heading-spacing** — an `h2` or `h3` nearer the text above it than the text it owns below it
-(above under 1.5 times below, with more than 8px below).
-7. **control-heights** — two or more surfaced controls side by side whose heights differ by over
+3. `nested-borders` — a four-sided bordered box inside another; a control, a key cap, code, a
+chart and a table cell are left alone.
+4. `side-stripe` — a vivid left or right border of 2px or more that is wider than the opposite
+side, a painted absolutely positioned `::before` or `::after`, a thin inset shadow, or a thin child
+box pinned to the side of its row at least half the row's height. Only a vivid colour counts.
+5. `decoration` — a gradient of two or more colours, a coloured glow, and endless animations.
+One-colour gradients, photo veils (over an image, video, picture, canvas or a CSS background
+photo), a `select` arrow, masked elements, key caps and chart bars are left alone. An endless
+animation that shows a live state (`role="status"`, `aria-live`, a progress bar, or a `live`,
+`recording`, `spinner`, `loading`, `progress`, `pending`, `busy` or `status` class) is reported
+apart from decoration; animations are read under normal motion preferences, so a loop gated behind
+`prefers-reduced-motion: no-preference` is still reported.
+6. `heading-spacing` — an `h2` or `h3` with less than 1.5 times as much space above it as below it
+(with more than 8px below).
+7. `control-heights` — two or more surfaced controls side by side whose heights differ by over
 1px.
-8. **selection-weight** — a selected item (`aria-selected`, `aria-current`, `aria-pressed`,
-`aria-checked`, `data-state`, `:checked`) whose font weight differs from an unselected sibling of
-the same tag.
-9. **filled-buttons** — two or more filled buttons of one colour sharing a screen.
+8. `selection-weight` — a selected item (`aria-selected`, `aria-current`, `aria-pressed`,
+`aria-checked`, `data-state`, `:checked`) whose font weight differs from an unselected item of the
+same tag in the same parent or in the neighbouring item.
+9. `filled-buttons` — two or more primary buttons of one fill colour sharing a screen; a fill is
+primary when it is vivid or stands at least 3:1 against its ground.
 
 ### Exceptions
 
@@ -193,18 +201,6 @@ A project allows a design finding only in its `web-floor.config.*`, naming the c
 CSS selector) and a reason. An entry with no reason, an unknown check, or a floor check name is
 refused (exit 2): the floors take no exception. An exception silences only its own check, and only
 for elements inside its selector.
-
-```json
-{
-  "design": true,
-  "exceptions": [
-    { "check": "side-stripe", "place": ".settings-row", "reason": "the settings list marks the current row" }
-  ]
-}
-```
-
-Links are probed in their own anonymous context, so a link such as `/logout` can never act with
-your session.
 
 ## In CI
 

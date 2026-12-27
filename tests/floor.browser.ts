@@ -1965,27 +1965,28 @@ describe("the opt-in design pass", () => {
   }, 60_000);
 
   test("an exception silences only its own check at its own place", async () => {
+    const stripeCount = DESIGN_DEFECTS["design-side-stripe.html"]?.count ?? 0;
     const silenced = await runFloor({
       targets: [target("design-side-stripe.html")],
       widths: [390],
       checks: ["design"],
-      exceptions: [{ check: "side-stripe", place: ".notice", reason: "the notice marks the deadline" }],
+      exceptions: [{ check: "side-stripe", place: "main", reason: "the notice marks the deadline" }],
     });
     expect(silenced.findings).toEqual([]);
     const otherCheck = await runFloor({
       targets: [target("design-side-stripe.html")],
       widths: [390],
       checks: ["design"],
-      exceptions: [{ check: "capitals", place: ".notice", reason: "the notice marks the deadline" }],
+      exceptions: [{ check: "capitals", place: "main", reason: "the notice marks the deadline" }],
     });
-    expect(otherCheck.findings).toHaveLength(1);
+    expect(otherCheck.findings).toHaveLength(stripeCount);
     const otherPlace = await runFloor({
       targets: [target("design-side-stripe.html")],
       widths: [390],
       checks: ["design"],
       exceptions: [{ check: "side-stripe", place: ".elsewhere", reason: "the notice marks the deadline" }],
     });
-    expect(otherPlace.findings).toHaveLength(1);
+    expect(otherPlace.findings).toHaveLength(stripeCount);
   }, 120_000);
 
   test("a place the browser cannot parse as a selector is a refused configuration", async () => {

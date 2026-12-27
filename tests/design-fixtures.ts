@@ -3,7 +3,7 @@
 // browser suite so the same pages prove the pass in evidence runs too.
 
 /**
- * A page that breaks none of the nine design rules, carrying every pattern the pass must
+ * A page that breaks none of the nine design checks, carrying every pattern the pass must
  * leave alone: an acronym, a typed multi-word name in a heading, a multi-word heading
  * joined by a separator, a one-colour gradient, a photo veil, a select arrow, key caps,
  * code, chart bars, a control inside a bordered box and a headline colour plate.
@@ -41,6 +41,14 @@ export function designSoundPage(): string {
   pre.code { margin: 0 0 16px; padding: 12px; background: #f4f4f4; font: 14px/1.5 ui-monospace, monospace; }
   .cta, .outline { display: inline-flex; align-items: center; height: 48px; padding: 0 20px; border: 1px solid #1a1a1a; background: transparent; color: #1a1a1a; font: inherit; text-decoration: none; }
   .actions { margin-top: 16px; display: flex; gap: 12px; align-items: center; }
+  .half-stripe { position: relative; padding: 12px; margin: 0 0 16px; max-width: 320px; }
+  .half-stripe::before { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 30%; background: #cc0000; }
+  .bg-photo { position: relative; margin: 0 0 16px; max-width: 320px; height: 120px; background: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120'%3E%3Crect width='320' height='120' fill='%23888888'/%3E%3C/svg%3E") center/cover no-repeat; }
+  .bg-veil { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 8px; color: #ffffff; background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.45)); }
+  .keycap { display: inline-block; border: 1px solid #999999; border-radius: 3px; padding: 2px 6px; font: 13px/1.4 ui-monospace, monospace; box-shadow: 0 0 12px 2px rgba(51, 102, 255, 0.8); }
+  .grey-band { display: flex; gap: 12px; align-items: center; background: #e8e8e8; padding: 12px; margin: 0 0 16px; max-width: 320px; }
+  .white-btn { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid #999999; background: #ffffff; color: #1a1a1a; font: inherit; }
+  .item-date { display: block; font-size: 12px; margin: 0; }
 </style>
 </head>
 <body>
@@ -72,10 +80,21 @@ export function designSoundPage(): string {
     <img src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120'%3E%3Crect width='320' height='120' fill='%23888888'/%3E%3C/svg%3E" width="320" height="120" alt="">
     <div class="veil">Caption over a photo</div>
   </figure>
-  <div class="chart" aria-hidden="true"><div class="bar" style="height: 40px"></div><div class="bar" style="height: 72px"></div><div class="bar" style="height: 56px"></div></div>
-  <div class="tools"><kbd>Ctrl</kbd><kbd>K</kbd></div>
+  <div class="bg-photo"><div class="bg-veil">Caption over a CSS background photo</div></div>
+  <div class="half-stripe">A stripe shorter than half the row's height.</div>
+  <div class="chart" aria-hidden="true"><div class="bar" style="height: 40px"></div><div class="bar" style="height: 72px"></div><div class="bar" style="height: 56px; background: linear-gradient(180deg, #3366ff, #ff3366)"></div></div>
+  <div class="tools"><kbd>Ctrl</kbd><kbd>K</kbd><span class="keycap">Esc</span></div>
   <pre class="code"><code>const answer = 42;</code></pre>
   <div class="actions"><a class="cta" href="#top">Read the method</a><button class="outline" type="button">Open the notes</button></div>
+  <div class="grey-band"><button class="white-btn" type="button">Keep notes</button><button class="white-btn" type="button">Share page</button></div>
+  <article>
+    <p>Releases move on the first Monday.</p>
+    <small class="item-date">12 March</small>
+  </article>
+  <article>
+    <h2>Next item heading</h2>
+    <p>The date above belongs to the item before.</p>
+  </article>
   <p><span class="term">ACID</span></p>
 </main>
 </body>
@@ -91,13 +110,15 @@ export function designSoundPage(): string {
 export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; readonly rule: string; readonly count: number }>> = {
   "design-capitals.html": {
     rule: "capitals:",
-    count: 4,
+    count: 6,
     block: `  <article>
     <p class="eyebrow" style="font-size: 12px; margin: 0 0 14px">Overview</p>
     <h2 style="font-size: 28px; margin: 0 0 4px">Pricing</h2>
     <p style="margin: 0">Plans for every team.</p>
   </article>
   <p><span class="badge" style="text-transform: uppercase">Featured</span></p>
+  <p><span class="nav-tag" style="text-transform: uppercase">About us</span></p>
+  <p><span class="badge" style="text-transform: uppercase">New</span></p>
   <p><span class="step">01</span></p>
   <div class="actions"><button class="outline" type="button">SAVE CHANGES</button></div>`,
   },
@@ -113,8 +134,18 @@ export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; r
   },
   "design-side-stripe.html": {
     rule: "side-stripe:",
-    count: 1,
-    block: `  <div class="notice" style="border-left: 4px solid #cc0000; padding: 12px">A notice marked by a stripe along its left edge.</div>`,
+    count: 5,
+    block: `  <style>
+    .pseudo-row { position: relative; padding: 12px; }
+    .pseudo-row::before { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 100%; background: #cc0000; }
+    .child-row { position: relative; padding: 12px; }
+    .row-stripe { position: absolute; left: 0; top: 0; width: 4px; height: 100%; background: #cc0000; }
+  </style>
+  <div class="notice" style="border-left: 4px solid #cc0000; padding: 12px">A notice marked by a stripe along its left edge.</div>
+  <div class="accent-card" style="border: 1px solid #999999; border-left: 4px solid #3366ff; padding: 12px">A card with an accent left border inside a grey border.</div>
+  <div class="pseudo-row">A row marked by a pseudo-element stripe.</div>
+  <div class="inset-row" style="box-shadow: inset 4px 0 0 0 #cc0000; padding: 12px">A row marked by an inset shadow.</div>
+  <div class="child-row">A row marked by a thin child box.<span class="row-stripe" aria-hidden="true"></span></div>`,
   },
   "design-gradient.html": {
     rule: "decoration:",
@@ -162,11 +193,12 @@ export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; r
     rule: "selection-weight:",
     count: 1,
     block: `  <style>
-    .sw-tabs { display: flex; gap: 8px; }
-    .sw-tab { display: inline-flex; align-items: center; height: 40px; padding: 0 12px; font-weight: 500; color: #1a1a1a; }
-    .sw-tab[aria-current="page"] { font-weight: 700; }
+    .sw-menu { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0; }
+    .sw-menu li { display: flex; }
+    .sw-link { display: inline-flex; align-items: center; height: 40px; padding: 0 12px; font-weight: 500; color: #1a1a1a; }
+    .sw-link[aria-current="page"] { font-weight: 700; }
   </style>
-  <nav class="sw-tabs"><a class="sw-tab" href="#top">Method</a><a class="sw-tab" href="#top" aria-current="page">Numbers</a></nav>`,
+  <ul class="sw-menu"><li><a class="sw-link" href="#top">Method</a></li><li><a class="sw-link" href="#top" aria-current="page">Numbers</a></li></ul>`,
   },
   "design-filled-buttons.html": {
     rule: "filled-buttons:",
