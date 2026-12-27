@@ -1,3 +1,14 @@
+# 1.2.2
+
+Released 2026-12-27. A busy computer no longer hides a layout shift.
+
+## Fixed
+
+- **The layout shift is read after the browser has painted it.** The `vitals` check and the
+  `layoutShift` in the `--json` report were read a fixed 250 ms after the fonts were ready. When the
+  page's own scripts or a busy computer delayed the next frame past that, a page that shifted was
+  reported with a shift of 0. The reading now waits for the frame the page still owes.
+
 # 1.2.1
 
 Released 2026-12-27. Overlap and contrast skip text nobody can see and tight lines whose glyphs do not touch.

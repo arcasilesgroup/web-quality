@@ -106,6 +106,9 @@ async function open(browser: Browser, target: FloorTarget, width: number, storag
 async function settleBeforeVitals(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts?.ready.then(() => undefined)).catch(() => undefined);
   await page.waitForTimeout(SETTLE_MS);
+  // The browser records a shift when it paints it, and a busy main thread or machine can still
+  // owe that frame when the beat ends: read then, a page that shifted reports 0.
+  await waitForPaint(page);
 }
 
 /**
