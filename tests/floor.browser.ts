@@ -5,16 +5,16 @@
 // defect fires and that nothing else fired with it. A gate nobody has seen fail is a
 // gate nobody knows works.
 //
-// The accessibility pass runs in its own measurement because axe-core overlaps this
-// package on purpose: its `color-contrast` and `target-size` rules see two of these
+// The defect pages are measured without the accessibility pass because axe-core overlaps
+// this package on purpose: its `color-contrast` and `target-size` rules see two of these
 // defects as well, and a test that demanded one finding per page would be asserting
-// against the standards rather than against this code.
+// against the standards rather than against this code. That pass has a defect page of its own.
 //
 // Not part of `bun test`: this drives a real browser, and that suite has to pass on a
 // machine that has none. `bun run test:browser` runs it, and CI runs that.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,7 +22,11 @@ import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
 import { openBrowser } from "../src/browser.ts";
 import { collectLayout, type LayoutData } from "../src/collect.ts";
-import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type PageReport } from "../src/types.ts";
+import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type FloorResult } from "../src/types.ts";
+
+// Bun gives a test or a hook 5 seconds. On a busy computer one page measurement, or closing
+// one browser, takes longer than that, and the run then fails with every assertion green.
+setDefaultTimeout(60_000);
 
 const PACKAGE_ROOT = join(import.meta.dir, "..");
 const CLI = join(PACKAGE_ROOT, "src", "cli.ts");
@@ -138,11 +142,18 @@ const DEFECTS: Readonly<Record<string, { edit: (page: string) => string; check: 
   },
 };
 
-/** The sound page with a block inserted after load, so the load really shifts. */
-function vitalsPage(): string {
+/**
+ * The sound page with a block inserted after load, so the load really shifts. The same task then
+ * holds the main thread for `heldMs`, as a hydrating page does, so the shift is painted that much later.
+ */
+function vitalsPage(heldMs = 0): string {
   return soundPage().replace(
     "</main>",
-    `<script>addEventListener("load", () => setTimeout(() => document.body.insertAdjacentHTML("afterbegin", '<div style="height: 160px"></div>'), 40));</script>
+    `<script>addEventListener("load", () => setTimeout(() => {
+  document.body.insertAdjacentHTML("afterbegin", '<div style="height: 160px"></div>');
+  const until = performance.now() + ${heldMs};
+  while (performance.now() < until);
+}, 40));</script>
 </main>`,
   );
 }
@@ -292,13 +303,21 @@ const AXE_DEFECT = {
     page.replace("</main>", '<img width="8" height="8" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">\n</main>'),
 };
 
+/** The pages measured against something other than every layout check. */
+const OWN_CHECKS: Readonly<Record<string, readonly CheckName[]>> = { "sound.html": CHECKS, [AXE_DEFECT.name]: ["axe"] };
+
 let root = "";
-let soundPages: PageReport[] = [];
-let soundFindings: Finding[] = [];
-const broken = new Map<string, Finding[]>();
+const measurements = new Map<string, Promise<FloorResult>>();
 
 function target(name: string): { label: string; url: string } {
   return { label: name, url: pathToFileURL(join(root, name)).href };
+}
+
+/** A folder with one shared page in it: the command measures every page it finds, and `root` holds every test's. */
+function folderWith(name: string): string {
+  const folder = mkdtempSync(join(root, "one-page-"));
+  copyFileSync(join(root, name), join(folder, name));
+  return folder;
 }
 
 /** The command as a reader runs it, in its own process, so its exit code and its pipes are real. */
@@ -307,42 +326,44 @@ function cliIn(directory: string, ...args: string[]): { status: number | null; s
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-beforeAll(async () => {
+/**
+ * A page several tests read, measured once, by the first test that asks for it. Measured together
+ * in one hook, the pages share one time limit, and a run filtered to other tests still waits for all of them.
+ */
+function measured(name: string): Promise<FloorResult> {
+  const started = measurements.get(name);
+  if (started !== undefined) return started;
+  const measurement = runFloor({ targets: [target(name)], widths: WIDTHS, checks: OWN_CHECKS[name] ?? LAYOUT_CHECKS });
+  measurements.set(name, measurement);
+  return measurement;
+}
+
+async function findingsOn(name: string): Promise<readonly Finding[]> {
+  return (await measured(name)).findings;
+}
+
+beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "web-floor-fixture-"));
   writeFileSync(join(root, "sound.html"), soundPage());
   for (const [name, defect] of Object.entries(DEFECTS)) writeFileSync(join(root, name), defect.edit(soundPage()));
   writeFileSync(join(root, AXE_DEFECT.name), AXE_DEFECT.edit(soundPage()));
-
-  const layout = await runFloor({
-    targets: ["sound.html", ...Object.keys(DEFECTS)].map(target),
-    widths: WIDTHS,
-    checks: LAYOUT_CHECKS,
-  });
-  const axe = await runFloor({ targets: [target("sound.html"), target(AXE_DEFECT.name)], widths: WIDTHS, checks: ["axe"] });
-
-  soundPages = layout.pages.filter((page) => page.page === "sound.html");
-  soundFindings = [
-    ...layout.findings.filter((finding) => finding.page === "sound.html"),
-    ...axe.findings.filter((finding) => finding.page === "sound.html"),
-  ];
-  for (const name of [...Object.keys(DEFECTS), AXE_DEFECT.name]) broken.set(name, []);
-  for (const finding of [...layout.findings, ...axe.findings]) broken.set(finding.page, [...(broken.get(finding.page) ?? []), finding]);
-}, 180_000);
+});
 
 afterAll(() => {
   if (root !== "") rmSync(root, { recursive: true, force: true });
 });
 
 describe("a page that breaks nothing", () => {
-  test("is measured at every width, at the reflow width, and reports no finding", () => {
+  test("is measured at every width, at the reflow width, and reports no finding", async () => {
+    const sound = await measured("sound.html");
     // The three measurements are the proof that the run happened: two widths plus the
     // reflow pass, which has its own width whatever `--widths` asked for.
-    expect(soundPages.map((page) => page.width)).toEqual([...WIDTHS, 320]);
-    expect(soundFindings).toEqual([]);
+    expect(sound.pages.map((page) => page.width)).toEqual([...WIDTHS, 320]);
+    expect(sound.findings).toEqual([]);
   });
 
-  test("records where its text was painted, so a later run can prove nothing moved", () => {
-    const anchors = soundPages[0]?.measurements.anchors ?? [];
+  test("records where its text was painted, so a later run can prove nothing moved", async () => {
+    const anchors = (await measured("sound.html")).pages[0]?.measurements.anchors ?? [];
     expect(anchors.length).toBeGreaterThan(4);
     expect(anchors.every((anchor) => anchor.key.includes("|") && Number.isFinite(anchor.x))).toBe(true);
   });
@@ -350,8 +371,8 @@ describe("a page that breaks nothing", () => {
 
 describe("each defect fires, and nothing else fires with it", () => {
   for (const [name, { check }] of Object.entries(DEFECTS)) {
-    test(`${name} reports ${check} and nothing else`, () => {
-      const findings = broken.get(name) ?? [];
+    test(`${name} reports ${check} and nothing else`, async () => {
+      const findings = await findingsOn(name);
       expect(findings.length).toBeGreaterThan(0);
       expect([...new Set(findings.map((finding) => finding.check))]).toEqual([check]);
     });
@@ -414,6 +435,14 @@ describe("the row guard", () => {
     const reflow = result.pages.find((page) => page.width === REFLOW_WIDTH);
     expect(reflow?.measurements.layoutShift).toBeGreaterThan(0);
   }, 60_000);
+
+  // src/vitals.ts promises the same shift on a loaded machine as on an idle one, and a reading
+  // taken before the browser paints the shift says 0.
+  test("a shift the page has made but not yet painted is still reported", async () => {
+    writeFileSync(join(root, "shift-held.html"), vitalsPage(400));
+    const result = await runFloor({ targets: [target("shift-held.html")], widths: [390], checks: ["vitals"] });
+    expect(result.findings.map((finding) => finding.check)).toEqual(["vitals"]);
+  });
 });
 
 describe("a page that scrolls smoothly", () => {
@@ -1062,36 +1091,36 @@ describe("SVG text", () => {
 });
 
 describe("what each finding says", () => {
-  test("misalignment names both containers and the gap between them", () => {
-    const [finding] = broken.get("misaligned.html") ?? [];
+  test("misalignment names both containers and the gap between them", async () => {
+    const [finding] = await findingsOn("misaligned.html");
     expect(finding?.message).toMatch(/starts its first line 12px lower than/);
     expect(finding?.message).toContain("siblings in");
     expect(finding?.width).toBe(WIDTHS[0]);
   });
 
-  test("a touch target names the box it got and the floor it missed", () => {
-    const [finding] = broken.get("target.html") ?? [];
+  test("a touch target names the box it got and the floor it missed", async () => {
+    const [finding] = await findingsOn("target.html");
     expect(finding?.message).toMatch(/measures \d+(\.\d)?×\d+(\.\d)?px; the floor is 24×24px/);
   });
 
-  test("a stretched link is measured as the chip it covers, not as the words in the sentence", () => {
-    const [finding] = broken.get("stretched.html") ?? [];
+  test("a stretched link is measured as the chip it covers, not as the words in the sentence", async () => {
+    const [finding] = await findingsOn("stretched.html");
     expect(finding?.message).toMatch(/measures 20×20px/);
   });
 
-  test("SVG text names its fill as the ink and the page as the ground", () => {
-    const [finding] = broken.get("svg-contrast.html") ?? [];
+  test("SVG text names its fill as the ink and the page as the ground", async () => {
+    const [finding] = await findingsOn("svg-contrast.html");
     expect(finding?.message).toContain("#8a8a8a");
     expect(finding?.message).toContain("on #ffffff");
   });
 
-  test("two undersized targets with no room between them are both reported", () => {
-    const findings = (broken.get("crowded.html") ?? []).filter((finding) => finding.check === "touch-target");
+  test("two undersized targets with no room between them are both reported", async () => {
+    const findings = (await findingsOn("crowded.html")).filter((finding) => finding.check === "touch-target");
     expect(findings.length).toBe(2 * WIDTHS.length);
   });
 
-  test("contrast reports the measured ratio, both colours and the floor", () => {
-    const [finding] = broken.get("contrast.html") ?? [];
+  test("contrast reports the measured ratio, both colours and the floor", async () => {
+    const [finding] = await findingsOn("contrast.html");
     expect(finding?.message).toMatch(/measures \d+\.\d\d:1/);
     expect(finding?.message).toContain("on #ffffff");
     expect(finding?.message).toContain("the floor is 4.5:1");
@@ -1099,32 +1128,32 @@ describe("what each finding says", () => {
     expect(measured).toBeLessThan(4.5);
   });
 
-  test("overlap quotes both runs and the pixels they share", () => {
-    const [finding] = broken.get("overlap.html") ?? [];
+  test("overlap quotes both runs and the pixels they share", async () => {
+    const [finding] = await findingsOn("overlap.html");
     expect(finding?.message).toContain("Painted over");
     expect(finding?.message).toContain("printed under");
     expect(finding?.message).toMatch(/\(\d+×\d+px shared\)/);
   });
 
-  test("layout shift reports the number during load", () => {
-    const [finding] = broken.get("vitals.html") ?? [];
+  test("layout shift reports the number during load", async () => {
+    const [finding] = await findingsOn("vitals.html");
     expect(finding?.message).toMatch(/cumulative layout shift is \d+\.\d+ during load; the floor is 0/);
   });
 
-  test("a broken anchor names the link and says no element carries it", () => {
-    const [finding] = broken.get("anchor.html") ?? [];
+  test("a broken anchor names the link and says no element carries it", async () => {
+    const [finding] = await findingsOn("anchor.html");
     expect(finding?.message).toContain('links to "#nowhere"');
     expect(finding?.message).toContain("no element on this page carries that anchor");
   });
 
-  test("a link to a file that is not there names the link and the target", () => {
-    const [finding] = broken.get("link.html") ?? [];
+  test("a link to a file that is not there names the link and the target", async () => {
+    const [finding] = await findingsOn("link.html");
     expect(finding?.message).toContain('links to "missing.html"');
     expect(finding?.message).toContain("which is not a file on disk");
   });
 
-  test("every accessibility finding names the rule and the node", () => {
-    const findings = broken.get(AXE_DEFECT.name) ?? [];
+  test("every accessibility finding names the rule and the node", async () => {
+    const findings = await findingsOn(AXE_DEFECT.name);
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every((finding) => finding.message.startsWith("image-alt on img"))).toBe(true);
   });
@@ -1210,7 +1239,7 @@ describe("the command line", () => {
   }
 
   test("a page that breaks a floor exits 1 and prints the finding", () => {
-    const run = cli("--dir", root, "--checks", "contrast", "--widths", "390");
+    const run = cli("--dir", folderWith("contrast.html"), "--checks", "contrast", "--widths", "390");
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("FAIL contrast.html @390px");
     expect(run.stderr).toContain("Fix the page; there is no waiver.");
@@ -1906,7 +1935,7 @@ describe("the built command, on Node", () => {
   }, 180_000);
 
   test("a page that breaks a floor exits 1 and prints the finding", () => {
-    const run = built("--dir", root, "--checks", "contrast", "--widths", "390");
+    const run = built("--dir", folderWith("contrast.html"), "--checks", "contrast", "--widths", "390");
     expect(run.status).toBe(1);
     expect(run.stdout).toContain("FAIL contrast.html @390px");
   }, 180_000);
