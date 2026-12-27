@@ -794,6 +794,10 @@ describe("text a reader cannot see, and tight lines whose glyphs do not touch", 
     });
     expect(result.findings.length).toBeGreaterThan(0);
     expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+    // A single 16px letter is under 20px wide; the shared line width spans most of both buttons.
+    const shared = /\((\d+)×(\d+)px shared\)/.exec(result.findings[0]?.message ?? "");
+    expect(shared).not.toBeNull();
+    expect(Number(shared?.[1])).toBeGreaterThan(20);
   }, 120_000);
 
   test("a descender above an accented capital on tight lines produces no overlap when the glyphs do not touch", async () => {

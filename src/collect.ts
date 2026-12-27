@@ -771,12 +771,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     };
   }
 
-  interface RunSource {
-    readonly element: Element;
-    readonly style: CSSStyleDeclaration;
-  }
   const runs: RunRow[] = [];
-  const sources: RunSource[] = [];
+  const sources: Element[] = [];
   let unmeasuredRuns = 0;
   for (const element of walkedElements) {
     if (isDecorative(element) || !isShown(element) || !ownText(element)) continue;
@@ -822,7 +818,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       fixed,
       contrastBand: contrastBandOf(element),
     });
-    sources.push({ element, style });
+    sources.push(element);
   }
 
   /* overlap ------------------------------------------------------------- */
@@ -870,36 +866,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return value;
   };
 
-  interface Grapheme {
-    readonly start: number;
-    readonly end: number;
-    readonly value: string;
-  }
-
-  // A combining mark belongs to its base letter, so an accented capital measures as one
-  // glyph rather than two.
-  const graphemesOf = (text: string): Grapheme[] => {
-    const graphemes: Grapheme[] = [];
-    let offset = 0;
-    for (const character of text) {
-      const start = offset;
-      offset += character.length;
-      const previous = graphemes[graphemes.length - 1];
-      if (previous && /\p{M}/u.test(character)) {
-        graphemes[graphemes.length - 1] = { start: previous.start, end: offset, value: previous.value + character };
-      } else {
-        graphemes.push({ start, end: offset, value: character });
-      }
-    }
-    return graphemes;
-  };
-
-  interface CharBox {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-  }
+  // Grapheme clusters keep an accented letter or a joined emoji whole for its ink.
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
   const uprightCache = new WeakMap<Element, boolean>();
   /**
@@ -941,53 +909,51 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     return upright;
   };
 
-  const charsCache = new Map<string, CharBox[] | null>();
+  const charsCache = new Map<string, Extent[] | null>();
 
-  const measureLineChars = (runIndex: number, line: LineRow): CharBox[] | null => {
-    const source = sources[runIndex];
-    if (!source || !isUprightHorizontal(source.element)) return null;
+  const measureLineChars = (runIndex: number, line: LineRow): Extent[] | null => {
+    const element = sources[runIndex];
+    if (!element || !isUprightHorizontal(element)) return null;
     const match = /^(\d+):(\d+)$/.exec(line.run);
-    const node = match?.[1] === undefined ? undefined : source.element.childNodes[Number(match[1])];
+    const node = match?.[1] === undefined ? undefined : element.childNodes[Number(match[1])];
     const rawIndex = match?.[2] === undefined ? -1 : Number(match[2]);
     if (!node || node.nodeType !== 3 || rawIndex < 0) return null;
     const text = node.textContent ?? "";
+    const style = styleOf(element);
     const range = document.createRange();
     range.selectNode(node);
     const rawLine = [...range.getClientRects()][rawIndex];
     if (!rawLine) return null;
     const lineDoc = extentOf(rawLine);
-    const chars: CharBox[] = [];
+    const chars: Extent[] = [];
     let previous = "";
-    for (const grapheme of graphemesOf(text)) {
-      const display = displayChar(grapheme.value, previous, source.style.textTransform);
-      previous = grapheme.value;
-      if (grapheme.value.trim() === "") continue;
-      const ink = glyphInk(source.style, display);
+    for (const { segment, index } of segmenter.segment(text)) {
+      const display = displayChar(segment, previous, style.textTransform);
+      previous = segment;
+      if (segment.trim() === "") continue;
+      range.setStart(node, index);
+      range.setEnd(node, index + segment.length);
+      const rects = [...range.getClientRects()].filter((rect) =>
+        Math.abs(rect.top - rawLine.top) <= 1 && rect.width > 0.5 && rect.height > 0.5,
+      );
+      if (rects.length === 0) continue;
+      const ink = glyphInk(style, display);
       if (ink === null) return null;
-      const fontHeight = ink.fontAscent + ink.fontDescent;
-      const scale = fontHeight > 0 ? (lineDoc.bottom - lineDoc.top) / fontHeight : 1;
-      const inkTop = lineDoc.top + Math.max(0, ink.fontAscent - ink.inkAscent) * scale;
-      const inkBottom = lineDoc.bottom - Math.max(0, ink.fontDescent - ink.inkDescent) * scale;
+      const scale = (lineDoc.bottom - lineDoc.top) / (ink.fontAscent + ink.fontDescent);
+      const inkTop = lineDoc.top + (ink.fontAscent - ink.inkAscent) * scale;
+      const inkBottom = lineDoc.bottom - (ink.fontDescent - ink.inkDescent) * scale;
       if (inkBottom - inkTop <= 1) continue;
-      range.setStart(node, grapheme.start);
-      range.setEnd(node, grapheme.end);
-      for (const rect of range.getClientRects()) {
-        if (Math.abs(rect.top - rawLine.top) > 1 || rect.width <= 0.5 || rect.height <= 0.5) continue;
-        const visible = clipContent(source.element, extentOf(rect), scrollerElement);
-        if (visible.right - visible.left <= 1) continue;
-        const inkExtent = clipContent(
-          source.element,
-          { left: visible.left, top: inkTop, right: visible.right, bottom: inkBottom },
-          scrollerElement,
-        );
-        if (inkExtent.bottom - inkExtent.top <= 1) continue;
-        chars.push({ left: inkExtent.left, top: inkExtent.top, right: inkExtent.right, bottom: inkExtent.bottom });
+      for (const rect of rects) {
+        const box = extentOf(rect);
+        const visible = clipContent(element, { left: box.left, top: inkTop, right: box.right, bottom: inkBottom }, scrollerElement);
+        if (isEmptyExtent(visible)) continue;
+        chars.push(visible);
       }
     }
     return chars;
   };
 
-  const charsOfLine = (runIndex: number, line: LineRow): CharBox[] | null => {
+  const charsOfLine = (runIndex: number, line: LineRow): Extent[] | null => {
     const key = `${runIndex}\u0000${line.run}`;
     if (charsCache.has(key)) return charsCache.get(key) ?? null;
     const measured = measureLineChars(runIndex, line);
@@ -1013,38 +979,28 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           const boxH = Math.min(lineA.y + lineA.h, lineB.y + lineB.h) - Math.max(lineA.y, lineB.y);
           // Two pixels in both directions: a sub-pixel touch is antialiasing, not a print.
           if (boxW <= 2 || boxH <= 2) continue;
-          let overlapW = boxW;
-          let overlapH = boxH;
           const charsA = charsOfLine(first, lineA);
           const charsB = charsOfLine(second, lineB);
           if (charsA !== null && charsB !== null) {
-            // Line boxes touching is not ink touching: compare only the characters that
-            // share horizontal space, so a descender does not meet a distant capital.
-            let bestArea = 0;
-            overlapW = 0;
-            overlapH = 0;
-            for (const charA of charsA) {
-              for (const charB of charsB) {
-                const sharedW = Math.min(charA.right, charB.right) - Math.max(charA.left, charB.left);
-                const sharedH = Math.min(charA.bottom, charB.bottom) - Math.max(charA.top, charB.top);
-                if (sharedW <= 2 || sharedH <= 2) continue;
-                if (sharedW * sharedH > bestArea) {
-                  bestArea = sharedW * sharedH;
-                  overlapW = sharedW;
-                  overlapH = sharedH;
-                }
-              }
-            }
-            if (bestArea === 0) continue;
+            // Line boxes touching is not ink touching: require a pair of characters sharing
+            // horizontal space whose ink also shares vertical space. The reported size stays
+            // the line-box intersection main reported.
+            const meets = charsA.some((charA) =>
+              charsB.some((charB) =>
+                Math.min(charA.right, charB.right) - Math.max(charA.left, charB.left) > 2 &&
+                Math.min(charA.bottom, charB.bottom) - Math.max(charA.top, charB.top) > 2,
+              ),
+            );
+            if (!meets) continue;
           }
-          const key = `${a.key}|${b.key}|${Math.round(overlapW)}x${Math.round(overlapH)}`;
+          const key = `${a.key}|${b.key}|${Math.round(boxW)}x${Math.round(boxH)}`;
           if (seen.has(key)) continue;
           seen.add(key);
           overlaps.push({
             first: `${a.selector} "${a.text.slice(0, 20)}"`,
             second: `${b.selector} "${b.text.slice(0, 20)}"`,
-            overlapW: Math.round(overlapW),
-            overlapH: Math.round(overlapH),
+            overlapW: Math.round(boxW),
+            overlapH: Math.round(boxH),
           });
         }
       }
