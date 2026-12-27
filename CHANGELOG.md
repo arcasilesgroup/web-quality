@@ -1,3 +1,17 @@
+# 1.2.1
+
+Released 2026-12-27. Overlap and contrast skip text nobody can see and line boxes whose glyphs do not touch.
+
+## Fixed
+
+- **Closed `<details>` answers are not measured as painted text.** The collector asks the browser
+  whether an element is visible, so answers hidden inside a closed `<details>` (the browser's
+  `::details-content` box) no longer raise overlap or contrast findings.
+- **Overlap measures glyph ink inside each line's font box.** A line's vertical extent is narrowed
+  to the ink its text paints, from the font's measured ascent and descent. Display headings with a
+  line height under 1 no longer report their adjacent lines as overlapping, while glyphs that
+  really touch are still reported.
+
 # 1.2.0
 
 Released 2026-12-18. The command says who it is: `web-quality`, its version and its command tree.

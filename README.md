@@ -176,7 +176,7 @@ the image ships is never used.
   paint-only: no box moves, and the crop holds ground and nothing else. Each crop's fifth percentile
   against the ink is used, so grain does not read as a defect and a dark patch under a heading still
   does.
-- **Glyph rectangles, not element boxes.** Boxes overlap constantly and mean nothing.
+- **Glyph rectangles, not element boxes.** Boxes overlap constantly and mean nothing. Each line is narrowed to the ink its own text paints, measured from the element's font, so a display heading whose line height is under 1 does not report lines whose glyphs never touch.
 - **Two device pixels per CSS pixel.** At 1×, antialiasing fuses ink and ground into the same
   colours exactly when they are close — the case a contrast floor exists to catch.
 - **Bands, never one tall capture.** A tall page times a 2× scale runs past the compositor's texture
@@ -191,8 +191,8 @@ the image ships is never used.
 ## Known limitations
 
 - **Non-painted text is modeled for unambiguous clipping.** `aria-hidden` subtrees,
-  `display: none`, `visibility: hidden`, `opacity: 0` and the standard 1px visually-hidden/sr-only
-  pattern are skipped. Text and painted boxes are also clipped to the boxes that hide them:
+  `display: none`, `visibility: hidden`, `opacity: 0`, the standard 1px visually-hidden/sr-only
+  pattern and content inside a closed `<details>` are not collected as text runs. Text and painted boxes are also clipped to the boxes that hide them:
   `overflow: hidden`/`clip` (and `contain: paint`), `clip-path` basic shapes (`inset`, `circle`,
   `ellipse`, `polygon`, with `circle()`/`ellipse()` radii defaulting to `closest-side` and the
   `closest-side`/`farthest-side` keywords resolved per axis), and legacy `clip` on positioned

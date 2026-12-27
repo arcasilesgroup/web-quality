@@ -631,6 +631,99 @@ describe("text that is not painted", () => {
   }, 120_000);
 });
 
+describe("text a reader cannot see, and tight lines whose glyphs do not touch", () => {
+  // A closed details answer sits in a zero-height `::details-content` box, so its laid-out
+  // lines overlap the summaries below it although the reader never sees them. The open
+  // answer keeps its low-contrast ink so the test proves closed answers are skipped while
+  // visible answers are still measured.
+  const FAQ = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .faq details { border-bottom: 1px solid #cccccc; }
+  .faq summary { cursor: pointer; padding: 24px 0; font-size: 20px; font-weight: 600; list-style: none; }
+  .faq details::details-content { block-size: 0; overflow: clip; }
+  .faq details[open]::details-content { block-size: auto; }
+  .faq p { margin: 0; padding: 0 0 26px; color: #f4f4f4; }
+</style>
+</head>
+<body>
+<div class="faq">
+  <details><summary>Does the team work remotely?</summary><p>Yes, across every time zone all year long.</p></details>
+  <details><summary>How long does a project take?</summary><p>Most projects ship within a fortnight after the kickoff.</p></details>
+  <details open><summary>Where is the studio?</summary><p>Open answer that must still be measured.</p></details>
+</div>
+</body>
+</html>`;
+
+  // A display heading with a line height under 1: consecutive lines advance less than the
+  // font box, so their line rectangles overlap while the glyphs they paint stay apart.
+  const headline = (lineHeight: string): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; color: #1a1a1a; font: 16px/1.5 system-ui, sans-serif; }
+  .headline { width: 240px; margin: 0; font: 700 64px/${lineHeight} system-ui, sans-serif; }
+  .split { display: inline; }
+  .word { display: inline-block; white-space: nowrap; vertical-align: top; }
+</style>
+</head>
+<body>
+<h1 class="headline"><span class="split"><span class="word">Build</span> <span class="word">fast</span> <span class="word">Work</span> <span class="word">well</span></span></h1>
+</body>
+</html>`;
+
+  test("a closed details answer is not painted, so its text is not measured for overlap or contrast", async () => {
+    writeFileSync(join(root, "closed-details.html"), FAQ);
+    const result = await runFloor({
+      targets: [target("closed-details.html")],
+      widths: [390],
+      checks: ["overlap", "contrast"],
+    });
+    expect(result.findings.map((finding) => finding.check)).toEqual(["contrast"]);
+    expect(result.findings[0]?.message).toContain("Open answer that must");
+  }, 120_000);
+
+  test("tight headline lines whose glyphs do not touch produce no overlap", async () => {
+    writeFileSync(join(root, "tight-headline.html"), headline("0.9"));
+    const result = await runFloor({
+      targets: [target("tight-headline.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings).toEqual([]);
+  }, 120_000);
+
+  test("a tight headline whose glyphs really touch is still reported", async () => {
+    writeFileSync(join(root, "touching-headline.html"), headline("0.5"));
+    const result = await runFloor({
+      targets: [target("touching-headline.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+
+  test("two controls whose labels really overlap are still reported", async () => {
+    const page = soundPage().replace(
+      "</main>",
+      '<div style="position: relative; height: 72px"><button type="button" style="position: absolute; top: 0; left: 0; padding: 12px 20px; border: 1px solid #1a1a1a; background: #ffffff; color: #1a1a1a; font: inherit">Save changes</button><button type="button" style="position: absolute; top: 4px; left: 10px; padding: 12px 20px; border: 1px solid #1a1a1a; background: #ffffff; color: #1a1a1a; font: inherit">Open settings</button></div>\n</main>',
+    );
+    writeFileSync(join(root, "overlapping-controls.html"), page);
+    const result = await runFloor({
+      targets: [target("overlapping-controls.html")],
+      widths: [390],
+      checks: ["overlap"],
+    });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings.every((finding) => finding.check === "overlap")).toBe(true);
+  }, 120_000);
+});
+
 describe("cold and warm browsers measure the same page the same way", () => {
   test("a slow lazy image that shifts the layout is waited for before sampling", async () => {
     const bands = Array.from(

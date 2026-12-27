@@ -19,6 +19,9 @@ export interface Box {
 export interface LineRow extends Box {
   /** `1:0` — the child node index and the line-box index inside it. Stable across a fix. */
   readonly run: string;
+  /** The glyph ink's vertical extent in document coordinates, clipped like the line box. */
+  readonly inkTop: number;
+  readonly inkBottom: number;
 }
 
 export interface RunRow {
@@ -281,7 +284,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     }
     const style = styleOf(element);
     if (style.visibility === "hidden" || style.visibility === "collapse") return true;
-    return effectiveOpacity(element) < 0.05;
+    if (effectiveOpacity(element) < 0.05) return true;
+    // A closed `<details>` hides its content through the UA `::details-content` box, which
+    // is not an element ancestor; `checkVisibility()` walks the flat tree and sees it.
+    return !element.checkVisibility();
   };
 
   /** An element a reader can actually see: it has paint and it occupies a box. */
@@ -658,16 +664,101 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const ownText = (element: Element): boolean =>
     [...element.childNodes].some((node) => node.nodeType === 3 && (node.textContent ?? "").trim().length > 1);
 
-  /** Every line box this element's own text occupies, in document coordinates. A single
-   *  glyph is ink a reader sees: a "7" heading a stat card is where that card starts. */
+  interface GlyphInk {
+    readonly fontAscent: number;
+    readonly fontDescent: number;
+    readonly inkAscent: number;
+    readonly inkDescent: number;
+  }
+
+  const transformedText = (text: string, transform: string): string => {
+    if (transform === "uppercase") return text.toUpperCase();
+    if (transform === "lowercase") return text.toLowerCase();
+    if (transform === "capitalize") return text.replace(/(^|\s)(\p{L})/gu, (whole) => whole.toUpperCase());
+    return text;
+  };
+
+  /**
+   * The ink a text node paints, from the font the element asks for. `getClientRects()`
+   * returns the font box, and with a line height under 1 those boxes overlap even when the
+   * glyphs do not; canvas returns the glyph bounds inside the font box.
+   */
+  const glyphInk = (style: CSSStyleDeclaration, text: string): GlyphInk | null => {
+    if (!context || text.trim() === "") return null;
+    const font = style.font !== "" ? style.font : `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // An invalid canvas font shorthand is ignored silently and keeps the previous font.
+    context.font = "10px sans-serif";
+    context.font = font;
+    if (context.font === "10px sans-serif") return null;
+    const measured = context.measureText(transformedText(text, style.textTransform));
+    const fontAscent = measured.fontBoundingBoxAscent;
+    const fontDescent = measured.fontBoundingBoxDescent;
+    const inkAscent = measured.actualBoundingBoxAscent;
+    const inkDescent = measured.actualBoundingBoxDescent;
+    if (![fontAscent, fontDescent, inkAscent, inkDescent].every((value) => Number.isFinite(value))) return null;
+    if (fontAscent <= 0 || fontDescent < 0) return null;
+    return {
+      fontAscent,
+      fontDescent,
+      inkAscent: Math.max(0, Math.min(inkAscent, fontAscent)),
+      inkDescent: Math.max(0, Math.min(inkDescent, fontDescent)),
+    };
+  };
+
+  /** The ink of each line rect: a wrapped node can put glyphs with different ink on each line. */
+  const inksForLines = (node: Text, rects: readonly DOMRect[], style: CSSStyleDeclaration, text: string): (GlyphInk | null)[] => {
+    const whole = glyphInk(style, text);
+    const horizontal = style.writingMode === "" || style.writingMode.startsWith("horizontal");
+    if (whole === null || rects.length <= 1 || !horizontal) return rects.map(() => whole);
+    const bands: number[] = [];
+    for (const rect of rects) {
+      if (!bands.some((top) => Math.abs(top - rect.top) <= 0.5)) bands.push(rect.top);
+    }
+    bands.sort((first, second) => first - second);
+    if (bands.length <= 1) return rects.map(() => whole);
+    const probe = document.createRange();
+    const lastTop = (end: number): number => {
+      probe.setStart(node, 0);
+      probe.setEnd(node, Math.min(text.length, end));
+      let top = Number.NEGATIVE_INFINITY;
+      for (const rect of probe.getClientRects()) top = Math.max(top, rect.top);
+      return top;
+    };
+    const starts: number[] = [0];
+    for (let band = 1; band < bands.length; band += 1) {
+      const boundary = bands[band] ?? 0;
+      let low = starts[band - 1] ?? 0;
+      let high = text.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (lastTop(middle + 1) >= boundary - 0.5) high = middle;
+        else low = middle + 1;
+      }
+      starts.push(low);
+    }
+    starts.push(text.length);
+    const byBand = bands.map((_, band) => glyphInk(style, text.slice(starts[band] ?? 0, starts[band + 1] ?? text.length)) ?? whole);
+    return rects.map((rect) => {
+      const band = bands.findIndex((top) => Math.abs(top - rect.top) <= 0.5);
+      return byBand[band] ?? whole;
+    });
+  };
+
+  /** Every line box this element's own text occupies, in document coordinates, with the
+   *  glyph ink's vertical extent inside it. A single glyph is ink a reader sees: a "7"
+   *  heading a stat card is where that card starts. */
   const linesOf = (element: Element): LineRow[] => {
     const lines: LineRow[] = [];
+    const style = styleOf(element);
     [...element.childNodes].forEach((node, nodeIndex) => {
       if (node.nodeType !== 3 || (node.textContent ?? "").trim() === "") return;
+      const text = node.textContent ?? "";
       const range = document.createRange();
       range.selectNode(node);
+      const rawLines = [...range.getClientRects()];
+      const inks = inksForLines(node as Text, rawLines, style, text);
       let lineIndex = 0;
-      for (const line of range.getClientRects()) {
+      rawLines.forEach((line, index) => {
         if (line.width > 3 && line.height > 3) {
           const raw: Extent = {
             left: line.left + scrollX,
@@ -679,11 +770,29 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           const width = visible.right - visible.left;
           const height = visible.bottom - visible.top;
           if (width > 1 && height > 1) {
-            lines.push({ x: visible.left, y: visible.top, w: width, h: height, run: `${nodeIndex}:${lineIndex}` });
+            const ink = inks[index] ?? null;
+            let inkTop = visible.top;
+            let inkBottom = visible.bottom;
+            if (ink !== null) {
+              const fontHeight = ink.fontAscent + ink.fontDescent;
+              const scale = fontHeight > 0 ? (line.bottom - line.top) / fontHeight : 1;
+              const inkRaw: Extent = {
+                left: raw.left,
+                top: line.top + Math.max(0, ink.fontAscent - ink.inkAscent) * scale + scrollY,
+                right: raw.right,
+                bottom: line.bottom - Math.max(0, ink.fontDescent - ink.inkDescent) * scale + scrollY,
+              };
+              const inkVisible = clipContent(element, inkRaw, scrollerElement);
+              if (inkVisible.bottom - inkVisible.top > 1) {
+                inkTop = inkVisible.top;
+                inkBottom = inkVisible.bottom;
+              }
+            }
+            lines.push({ x: visible.left, y: visible.top, w: width, h: height, run: `${nodeIndex}:${lineIndex}`, inkTop, inkBottom });
           }
         }
         lineIndex += 1;
-      }
+      });
     });
     return lines;
   };
@@ -830,9 +939,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       if (a.key === b.key) continue;
       for (const lineA of a.lines) {
         for (const lineB of b.lines) {
-          if (lineA.y > lineB.y + lineB.h || lineB.y > lineA.y + lineA.h) continue;
+          // Vertical overlap is judged on glyph ink, not font boxes: a line height under 1
+          // makes adjacent font boxes overlap even when their glyphs never touch.
+          if (lineA.inkTop > lineB.inkBottom || lineB.inkTop > lineA.inkBottom) continue;
           const overlapW = Math.min(lineA.x + lineA.w, lineB.x + lineB.w) - Math.max(lineA.x, lineB.x);
-          const overlapH = Math.min(lineA.y + lineA.h, lineB.y + lineB.h) - Math.max(lineA.y, lineB.y);
+          const overlapH = Math.min(lineA.inkBottom, lineB.inkBottom) - Math.max(lineA.inkTop, lineB.inkTop);
           // Two pixels in both directions: a sub-pixel touch is antialiasing, not a print.
           if (overlapW <= 2 || overlapH <= 2) continue;
           const key = `${a.key}|${b.key}|${Math.round(overlapW)}x${Math.round(overlapH)}`;
