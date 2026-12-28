@@ -2,9 +2,10 @@
 // returns findings, so the wording and the standards it applies are asserted directly.
 
 import { describe, expect, test } from "bun:test";
-import type { LayoutData } from "../src/collect.ts";
+import type { DesignRow, LayoutData } from "../src/collect.ts";
 import {
   alignmentFindings,
+  designFindings,
   isPageLink,
   linkFindings,
   overlapFindings,
@@ -32,6 +33,7 @@ function layout(overrides: Partial<LayoutData>): LayoutData {
     links: [],
     ids: [],
     colours: [],
+    design: [],
     ...overrides,
   };
 }
@@ -185,5 +187,72 @@ describe("reflow at 320px", () => {
 
   test("a page that survives both is clean", () => {
     expect(reflowFindings({ scrollsSideways: false, scrollsWithTextSpacing: false, clipped: [] }, where)).toEqual([]);
+  });
+});
+
+describe("the nine design checks in words", () => {
+  const one = (row: DesignRow) => designFindings([row], where);
+
+  test("each finding is a warning of the design pass, on the page and width measured", () => {
+    const finding = one({ rule: "separators", selector: "p.meta", text: "Free search · No account", separator: "·" })[0];
+    expect(finding).toMatchObject({ check: "design", page: "/pricing", width: 390, severity: "warning" });
+  });
+
+  test("capitals: styled, typed, zero-padded numbers and a label over a heading", () => {
+    expect(one({ rule: "capitals", selector: "span.badge", kind: "styled", text: "New" })[0]?.message).toBe(
+      'capitals: span.badge shows "New" in capitals (text-transform: uppercase)',
+    );
+    expect(one({ rule: "capitals", selector: "button.save", kind: "typed", text: "SAVE CHANGES" })[0]?.message).toBe(
+      'capitals: button.save has "SAVE CHANGES" typed in capitals',
+    );
+    expect(one({ rule: "capitals", selector: "ol.steps > li", kind: "number", text: "01" })[0]?.message).toBe(
+      'capitals: ol.steps > li shows the zero-padded number "01"',
+    );
+    expect(
+      one({ rule: "capitals", selector: "p.eyebrow", kind: "label", text: "Overview", heading: "Pricing" })[0]?.message,
+    ).toBe('capitals: p.eyebrow shows "Overview" as a label above the heading "Pricing"');
+  });
+
+  test("separators, nested borders and a side stripe", () => {
+    expect(one({ rule: "separators", selector: "p.meta", text: "Free search · No account", separator: "·" })[0]?.message).toBe(
+      'separators: p.meta joins words with "·" in "Free search · No account"',
+    );
+    expect(one({ rule: "nested-borders", selector: "div.card", outer: "div.panel" })[0]?.message).toBe(
+      "nested-borders: div.card is a bordered box inside the bordered div.panel",
+    );
+    expect(one({ rule: "side-stripe", selector: "li.row", side: "left" })[0]?.message).toBe(
+      "side-stripe: li.row has a coloured stripe along its left edge",
+    );
+  });
+
+  test("decoration: gradient, glow, and endless motion, the live state reported apart", () => {
+    expect(
+      one({ rule: "decoration", selector: "section.hero", kind: "gradient", detail: "linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))" })[0]
+        ?.message,
+    ).toBe("decoration: section.hero paints a gradient (linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)))");
+    expect(
+      one({ rule: "decoration", selector: "button.cta", kind: "glow", detail: "rgb(0, 0, 255) 0px 0px 12px" })[0]?.message,
+    ).toBe("decoration: button.cta casts a glow (rgb(0, 0, 255) 0px 0px 12px)");
+    expect(
+      one({ rule: "decoration", selector: "div.chip", kind: "motion-decoration", detail: "chip-sway" })[0]?.message,
+    ).toBe('decoration: div.chip runs the endless animation "chip-sway"');
+    expect(
+      one({ rule: "decoration", selector: "span.dot", kind: "motion-live", detail: "pulse" })[0]?.message,
+    ).toBe('decoration: span.dot runs the endless animation "pulse" to show a live state');
+  });
+
+  test("heading spacing, control heights, selection weight and filled buttons", () => {
+    expect(
+      one({ rule: "heading-spacing", selector: "h2.title", text: "Follow us", above: 22, below: 46 })[0]?.message,
+    ).toBe('heading-spacing: h2.title "Follow us" sits 22px from the text above and 46px from its own text (the space above should be at least 1.5 times the space below)');
+    expect(
+      one({ rule: "control-heights", selector: "div.actions", heights: [32, 40], labels: ["Save", "Cancel"] })[0]?.message,
+    ).toBe('control-heights: div.actions holds controls 32px, 40px tall side by side ("Save", "Cancel")');
+    expect(
+      one({ rule: "selection-weight", selector: "a.tab", text: "Tech", resting: 500, selected: 600 })[0]?.message,
+    ).toBe('selection-weight: a.tab "Tech" changes weight from 500 to 600 when selected');
+    expect(
+      one({ rule: "filled-buttons", selector: "button.accept", count: 2, labels: ["Accept", "Reject"] })[0]?.message,
+    ).toBe('filled-buttons: button.accept is one of 2 filled buttons on one screen ("Accept", "Reject")');
   });
 });

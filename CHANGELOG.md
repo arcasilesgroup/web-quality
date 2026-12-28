@@ -1,3 +1,26 @@
+# 1.3.0
+
+An opt-in design pass with nine checks that warn and stop no merge.
+
+## Added
+
+- **The `design` pass, off unless a project turns it on.** `--design`, `--checks design` or
+  `"design": true` in `web-floor.config.*` runs nine checks over the rendered page: capitals and
+  `01` numbers, separator characters between words, nested borders, a coloured stripe along one
+  side, gradients, glows and endless motion, a heading with less than 1.5 times as much space
+  above as below, unequal heights of neighbouring controls, weight change on selection and more
+  than one filled button per screen. Every design finding is a warning: it is printed as `warning · design`, counted in the
+  summary, and the run still exits 0. Acronyms, multi-word names typed by people outside controls,
+  one-colour gradients, see-through photo veils, select arrows, key caps, code, chart bars, a
+  control or its face inside a bordered box and headline colour plates are never reported. Endless motion that shows a live
+  state is reported apart from decoration, and animations are read under normal motion
+  preferences.
+- **`exceptions` in `web-floor.config.*`.** A project allows a design finding only by naming the
+  check, the place (a CSS selector) and a reason. An entry with no reason is refused, and so is a
+  floor check name: the floors take no exception.
+- The code and the default settings name no brand and allow no capitals for labels or badges, no
+  gradient and no glow.
+
 # 1.2.2
 
 Released 2026-12-27. A busy computer no longer hides a layout shift.

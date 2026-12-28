@@ -8,6 +8,9 @@
 // are applied in the page because they need the same numbers the measurement does; the
 // wording of a finding is put together outside, where it is testable without a browser.
 
+// `import type` is erased: the function shipped to the page still closes over nothing.
+import type { DesignException, DesignRule } from "./types.ts";
+
 /** A rectangle in CSS pixels and document coordinates. */
 export interface Box {
   readonly x: number;
@@ -86,6 +89,99 @@ export interface PaintedColour {
   readonly alpha: number;
 }
 
+/** A capitals finding: capitals on styled text, typed all-capitals, or a zero-padded 01 number. */
+export interface CapitalsRow {
+  readonly rule: "capitals";
+  readonly selector: string;
+  readonly kind: "styled" | "typed" | "number";
+  readonly text: string;
+}
+
+export interface LabelOverHeadingRow {
+  readonly rule: "capitals";
+  readonly selector: string;
+  readonly kind: "label";
+  readonly text: string;
+  readonly heading: string;
+}
+
+export interface SeparatorRow {
+  readonly rule: "separators";
+  readonly selector: string;
+  readonly text: string;
+  readonly separator: string;
+}
+
+export interface NestedBordersRow {
+  readonly rule: "nested-borders";
+  readonly selector: string;
+  /** The bordered ancestor box, described so a reader can find it. */
+  readonly outer: string;
+}
+
+export interface SideStripeRow {
+  readonly rule: "side-stripe";
+  readonly selector: string;
+  readonly side: "left" | "right";
+}
+
+export interface DecorationRow {
+  readonly rule: "decoration";
+  readonly selector: string;
+  /** Motion that shows a live state is reported apart from decoration. */
+  readonly kind: "gradient" | "glow" | "motion-decoration" | "motion-live";
+  readonly detail: string;
+}
+
+export interface HeadingSpacingRow {
+  readonly rule: "heading-spacing";
+  readonly selector: string;
+  readonly text: string;
+  readonly above: number;
+  readonly below: number;
+}
+
+export interface ControlHeightsRow {
+  readonly rule: "control-heights";
+  readonly selector: string;
+  readonly heights: readonly number[];
+  readonly labels: readonly string[];
+}
+
+export interface SelectionWeightRow {
+  readonly rule: "selection-weight";
+  readonly selector: string;
+  readonly text: string;
+  readonly resting: number;
+  readonly selected: number;
+}
+
+export interface FilledButtonsRow {
+  readonly rule: "filled-buttons";
+  readonly selector: string;
+  readonly count: number;
+  readonly labels: readonly string[];
+}
+
+/** One observation of the opt-in design pass: what was seen, never whether it is good. */
+export type DesignRow =
+  | CapitalsRow
+  | LabelOverHeadingRow
+  | SeparatorRow
+  | NestedBordersRow
+  | SideStripeRow
+  | DecorationRow
+  | HeadingSpacingRow
+  | ControlHeightsRow
+  | SelectionWeightRow
+  | FilledButtonsRow;
+
+/** The design pass's settings, sent to the page only when the pass is on. */
+export interface DesignSettings {
+  /** Allowed places from web-floor.config: the check and the selector; the reason stays on the config record. */
+  readonly exceptions: readonly DesignException[];
+}
+
 /** The page's scrolling container: the window, or a page-level inner scroller. */
 export interface ScrollBox {
   readonly inner: boolean;
@@ -114,6 +210,8 @@ export interface LayoutData {
   readonly ids: readonly string[];
   /** Every colour the page paints, with alpha, or empty unless it was asked for. */
   readonly colours: readonly PaintedColour[];
+  /** What the design pass saw, or empty when the pass is off. */
+  readonly design: readonly DesignRow[];
 }
 
 export interface CollectSettings {
@@ -123,6 +221,8 @@ export interface CollectSettings {
   readonly maxTextRuns: number;
   /** Resolve the page-level scroller only, returning empty measurements. */
   readonly selectionOnly?: boolean;
+  /** The opt-in design pass's exceptions, or absent/null when the pass is off. */
+  readonly design?: DesignSettings | null;
 }
 
 /** The measurement pass for one page: what the browser actually laid out and painted. */
@@ -768,6 +868,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       links: [],
       ids: [],
       colours: [],
+      design: [],
     };
   }
 
@@ -1331,6 +1432,602 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     if (probeFrame) (probeFrame as HTMLIFrameElement).remove();
   }
 
+  /* design pass ----------------------------------------------------------- */
+  // The opt-in design pass: nine checks about what the page looks like. The page applies the
+  // project's exceptions and reports what it saw; the wording is built outside, in rules.ts.
+  const designRows: DesignRow[] = [];
+  const designSettings = settings.design ?? null;
+  if (designSettings !== null) {
+    const exceptions = designSettings.exceptions;
+    // An element parked out of the page (a skip link at top: -64px) shares no screen with anything.
+    const shownElements = walkedElements.filter((element) => {
+      if (!isShown(element)) return false;
+      const box = element.getBoundingClientRect();
+      return box.right + window.scrollX > 0 && box.bottom + window.scrollY > 0;
+    });
+    const visibleElements = shownElements.filter((element) => !isDecorative(element));
+    const shownSet = new Set(shownElements);
+
+    /* shared helpers ---------------------------------------------------- */
+    const classTokensOf = (element: Element): string[] =>
+      (typeof element.className === "string" ? element.className : element.getAttribute("class") ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    const exempt = (rule: DesignRule, element: Element | null): boolean => {
+      if (element === null) return false;
+      for (const exception of exceptions) {
+        if (exception.check !== rule) continue;
+        if (element.closest(exception.place) !== null) return true;
+      }
+      return false;
+    };
+    const ownTextOf = (element: Element): string =>
+      [...element.childNodes]
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.textContent ?? "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+    const inSvg = (element: Element): boolean => element.closest("svg") !== null;
+    const inCode = (element: Element): boolean => element.closest("code, pre, kbd, samp") !== null;
+    const inHeading = (element: Element): boolean => element.closest("h1, h2, h3, h4, h5, h6") !== null;
+    const truncate = (value: string, limit: number): string => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+    const chromaOf = (value: string): number => {
+      const colour = readColour(value);
+      return Math.max(colour.r, colour.g, colour.b) - Math.min(colour.r, colour.g, colour.b);
+    };
+    const isVivid = (value: string): boolean => readColour(value).alpha > 0.1 && chromaOf(value) > 40;
+    const luminanceOf = (value: string): number => {
+      const { r, g, b } = readColour(value);
+      const channel = (byte: number): number => {
+        const fraction = byte / 255;
+        return fraction <= 0.03928 ? fraction / 12.92 : ((fraction + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const contrastAgainst = (fill: string, ground: string): number => {
+      const first = luminanceOf(fill);
+      const second = luminanceOf(ground);
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+    };
+    const samePainted = (first: string, second: string): boolean => {
+      const a = readColour(first);
+      const b = readColour(second);
+      return a.r === b.r && a.g === b.g && a.b === b.b && Math.round(a.alpha * 1000) === Math.round(b.alpha * 1000);
+    };
+    const borderSides = (element: Element): boolean[] => {
+      const style = styleOf(element);
+      return (["top", "right", "bottom", "left"] as const).map((side) => {
+        const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+        const line = style.getPropertyValue(`border-${side}-style`);
+        const colour = style.getPropertyValue(`border-${side}-color`);
+        return width >= 0.5 && line !== "none" && line !== "hidden" && readColour(colour).alpha > 0.05;
+      });
+    };
+    const fourBorders = (element: Element): boolean => borderSides(element).every(Boolean);
+    const boxOf = (element: Element): DOMRect => element.getBoundingClientRect();
+    const isControl = (element: Element): boolean =>
+      element.matches("button, input, select, textarea, a, summary, label, [role=button], [role=tab], [role=checkbox], [role=radio], [role=switch]");
+    const isKeycap = (element: Element): boolean =>
+      element.closest("kbd") !== null || classTokensOf(element).some((token) => /(?:^|[-_])(kbd|keycap)$/i.test(token));
+    const CHART_CLASS = /(?:^|[-_])(chart|charts|graph|graphs)(?:[-_]|$)/i;
+    const isChartNamed = (element: Element): boolean =>
+      element.matches("svg, canvas, [role='img'], [data-chart]") ||
+      classTokensOf(element).some((token) => CHART_CLASS.test(token)) ||
+      (element.tagName === "FIGURE" && element.querySelector("svg, canvas") !== null);
+    const inChart = (element: Element): boolean => {
+      for (let node: Element | null = element; node !== null; node = node.parentElement) {
+        if (isChartNamed(node)) return true;
+      }
+      return false;
+    };
+    const hasMask = (style: CSSStyleDeclaration): boolean => {
+      const image = style.getPropertyValue("mask-image");
+      const webkit = style.getPropertyValue("-webkit-mask-image");
+      return (image !== "" && image !== "none") || (webkit !== "" && webkit !== "none");
+    };
+    interface ShadowPart {
+      readonly inset: boolean;
+      readonly colour: string;
+      readonly dx: number;
+      readonly dy: number;
+      readonly blur: number;
+      readonly raw: string;
+    }
+    // Colour syntaxes kept as written by the browser: lab and lch included, as readColour reads them.
+    const COLOUR_FUNCTION = "(?:rgba?|color|oklch|oklab|hsla?|lab|lch)\\([^)]*\\)";
+    const shadowParts = (shadow: string): ShadowPart[] =>
+      shadow === "none" || shadow === ""
+        ? []
+        : shadow.split(/,(?![^(]*\))/).map((part) => {
+            const colour = new RegExp(COLOUR_FUNCTION, "i").exec(part)?.[0] ?? "";
+            const lengths = colour === "" ? [] : (part.replace(colour, "").match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+            return {
+              inset: /\binset\b/.test(part),
+              colour,
+              dx: lengths[0] ?? 0,
+              dy: lengths[1] ?? 0,
+              blur: lengths[2] ?? 0,
+              raw: part.trim(),
+            };
+          });
+    const paintedPseudo = (style: CSSStyleDeclaration): boolean =>
+      style.content !== "none" &&
+      style.content !== "normal" &&
+      style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number.parseFloat(style.opacity || "1") > 0.05;
+    const photos = shownElements
+      .filter((element) => /^(?:img|video|picture|canvas)$/i.test(element.tagName) || /url\(/i.test(styleOf(element).backgroundImage))
+      .map((element) => boxOf(element));
+    const photoAt = (box: DOMRect): boolean =>
+      photos.some((photo) => {
+        const w = Math.min(box.right, photo.right) - Math.max(box.left, photo.left);
+        const h = Math.min(box.bottom, photo.bottom) - Math.max(box.top, photo.top);
+        return w > 0 && h > 0 && w * h > 0.3 * box.width * box.height;
+      });
+    const gradientStops = (image: string): string[] =>
+      [...image.matchAll(new RegExp(`${COLOUR_FUNCTION}|#[0-9a-f]{3,8}`, "gi"))].map((match) => match[0]);
+    const distinctStops = (image: string): number => {
+      const colours = new Set(
+        gradientStops(image).map((stop) => {
+          const colour = readColour(stop);
+          return `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`;
+        }),
+      );
+      return colours.size;
+    };
+    const plainGradient = (image: string): boolean => /gradient\(/i.test(image) && !/url\(/i.test(image) && distinctStops(image) >= 2;
+    // Only a see-through gradient is a veil over a photo: an opaque gradient stays decoration.
+    const photoVeil = (image: string, box: DOMRect): boolean =>
+      photoAt(box) && gradientStops(image).some((stop) => readColour(stop).alpha < 0.95);
+    const inkElements = visibleElements
+      .map((element) => {
+        const own = ownTextOf(element);
+        return {
+          element,
+          own,
+          full: (element.textContent ?? "").trim(),
+          box: boxOf(element),
+          hasInk: own !== "" || /^(?:img|input|button|video)$/i.test(element.tagName),
+        };
+      })
+      .filter((entry) => entry.hasInk);
+
+    /* 1. capitals, zero-padded numbers and labels over headings -------- */
+    // A word made of initials is not a style choice: ACID, CI/CD and HTTP are typed capitals.
+    const acronymOnly = (value: string): boolean => {
+      const tokens = value.split(/\s+/).filter((token) => /\p{L}/u.test(token));
+      return (
+        tokens.length > 0 &&
+        tokens.every((token) => {
+          const bare = token.replace(/[^\p{L}\p{N}]/gu, "");
+          return bare.length >= 1 && bare.length <= 5 && bare === bare.toUpperCase() && bare !== bare.toLowerCase();
+        })
+      );
+    };
+    const typedControlLike = (element: Element, text: string): boolean => {
+      if (
+        element.closest(
+          "button, label, th, summary, dt, legend, option, [role=button], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=menuitem]",
+        ) !== null
+      ) {
+        return true;
+      }
+      const anchor = element.closest("a");
+      return anchor === element && ownTextOf(anchor) === text;
+    };
+    const labelRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const heading of visibleElements) {
+        if (!/^h[1-3]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
+        const ownHeading = ownTextOf(heading);
+        if (ownHeading === "") continue;
+        const headingBox = boxOf(heading);
+        const headingSize = Number.parseFloat(styleOf(heading).fontSize);
+        const root = heading.closest("section, article, main, li, [role=dialog]") ?? document.body;
+        const above = inkElements
+          .filter((entry) => entry.own !== "" && entry.element !== heading && !heading.contains(entry.element) && !entry.element.contains(heading))
+          .filter((entry) => root.contains(entry.element) && entry.element.closest("nav, button, a") === null)
+          .filter(({ box }) => box.bottom <= headingBox.top + 4 && headingBox.top - box.bottom < 40 && Math.abs(box.left - headingBox.left) < 60)
+          .filter((entry) => entry.full.length > 0 && entry.full.length <= 48 && Number.parseFloat(styleOf(entry.element).fontSize) <= headingSize * 0.6)
+          .pop();
+        if (above === undefined) continue;
+        if (exempt("capitals", above.element) || exempt("capitals", heading)) continue;
+        rows.push({
+          rule: "capitals",
+          selector: labelOf(above.element),
+          kind: "label",
+          text: truncate(above.full, 48),
+          heading: truncate(ownHeading, 48),
+        });
+      }
+      return rows;
+    };
+    const capitalRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        const text = ownTextOf(element);
+        if (text === "") continue;
+        const upperStyle = styleOf(element).textTransform === "uppercase";
+        const letters = text.replace(/[^\p{L}]/gu, "");
+        if (upperStyle) {
+          // Styled capitals are a choice whenever the author typed any lowercase letter.
+          if (/\p{Ll}/u.test(text) && !exempt("capitals", element)) {
+            rows.push({ rule: "capitals", selector: labelOf(element), kind: "styled", text: truncate(text, 48) });
+          }
+        } else if (letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase() && !acronymOnly(text)) {
+          const words = text.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+          if ((words.length === 1 || typedControlLike(element, text)) && !exempt("capitals", element)) {
+            rows.push({ rule: "capitals", selector: labelOf(element), kind: "typed", text: truncate(text, 48) });
+          }
+        }
+        if (/^0\d[.)]?$/.test(text) && !exempt("capitals", element)) {
+          rows.push({ rule: "capitals", selector: labelOf(element), kind: "number", text });
+        }
+      }
+      rows.push(...labelRows());
+      return rows;
+    };
+
+    /* 2. separator characters between words ---------------------------- */
+    const separatorRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        const own = ownTextOf(element);
+        const separator = /[·|•]/.exec(own)?.[0];
+        if (separator === undefined) continue;
+        // A line built of links has its separators in this element's own text and its words in its
+        // children; a separator inside a child element (a code command) is not between words, and
+        // a comment node is markup the page never shows.
+        const tested = [...element.childNodes]
+          .filter((node) => node.nodeType === 3 || node.nodeType === 1)
+          .map((node) => (node.nodeType === 3 ? (node.textContent ?? "") : (node.textContent ?? "").replace(/[·|•]/g, " ")))
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!/\S\s*[·|•]\s*\S/.test(tested) && !/^[·|•]$/.test(tested)) continue;
+        if (inHeading(element)) {
+          const parts = tested.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
+          if (parts.length >= 2 && parts.every((part) => part.split(/\s+/).filter(Boolean).length >= 2)) continue;
+        }
+        if (exempt("separators", element)) continue;
+        rows.push({ rule: "separators", selector: labelOf(element), text: truncate(tested, 64), separator });
+      }
+      return rows;
+    };
+
+    /* 3. a border inside a border -------------------------------------- */
+    const nestedBorderRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const bordered = new Set<Element>(
+        shownElements.filter(
+          (element) =>
+            element !== document.body &&
+            element !== documentElement &&
+            !inSvg(element) &&
+            !isKeycap(element) &&
+            !inCode(element) &&
+            !inChart(element) &&
+            !/^(?:td|th|tr|thead|tbody|tfoot)$/i.test(element.tagName) &&
+            boxOf(element).height >= 16 &&
+            fourBorders(element),
+        ),
+      );
+      for (const element of bordered) {
+        // A control's own face (a drawn checkbox inside its label) is not a border inside a border.
+        if (isControl(element) || element.closest("button, label") !== null) continue;
+        let outer: Element | null = element.parentElement;
+        while (outer !== null && !bordered.has(outer)) outer = outer.parentElement;
+        if (outer === null) continue;
+        if (exempt("nested-borders", element)) continue;
+        rows.push({ rule: "nested-borders", selector: labelOf(element), outer: describe(outer) });
+      }
+      return rows;
+    };
+
+    /* 4. a coloured stripe along one side of a row --------------------- */
+    const sideStripeRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const stripeSides = new Map<Element, Set<string>>();
+      const addStripe = (element: Element, side: "left" | "right"): void => {
+        const seen = stripeSides.get(element) ?? new Set<string>();
+        if (seen.has(side)) return;
+        seen.add(side);
+        stripeSides.set(element, seen);
+        if (exempt("side-stripe", element)) return;
+        rows.push({ rule: "side-stripe", selector: labelOf(element), side });
+      };
+      for (const element of shownElements) {
+        if (inSvg(element) || inChart(element) || inCode(element)) continue;
+        const box = boxOf(element);
+        if (box.width <= 60 || box.height < 24) continue;
+        const style = styleOf(element);
+        const sides = borderSides(element);
+        const leftWidth = Number.parseFloat(style.borderLeftWidth) || 0;
+        const rightWidth = Number.parseFloat(style.borderRightWidth) || 0;
+        if (sides[3] && leftWidth >= 2 && leftWidth > rightWidth && isVivid(style.borderLeftColor)) addStripe(element, "left");
+        if (sides[1] && rightWidth >= 2 && rightWidth > leftWidth && isVivid(style.borderRightColor)) addStripe(element, "right");
+        for (const pseudo of ["::before", "::after"] as const) {
+          const pseudoStyle = getComputedStyle(element, pseudo);
+          if (!paintedPseudo(pseudoStyle) || pseudoStyle.position !== "absolute") continue;
+          const pseudoWidth = Number.parseFloat(pseudoStyle.width) || 0;
+          const pseudoHeight = Number.parseFloat(pseudoStyle.height) || 0;
+          if (pseudoWidth < 2 || pseudoWidth > 6 || pseudoHeight < box.height * 0.5) continue;
+          if (!isVivid(pseudoStyle.backgroundColor)) continue;
+          const left = Number.parseFloat(pseudoStyle.left);
+          const right = Number.parseFloat(pseudoStyle.right);
+          if (Number.isFinite(left) && left <= 2) addStripe(element, "left");
+          else if (Number.isFinite(right) && right <= 2) addStripe(element, "right");
+        }
+        for (const part of shadowParts(style.boxShadow)) {
+          if (!part.inset || part.colour === "" || !isVivid(part.colour)) continue;
+          if (part.blur > 0 || Math.abs(part.dy) >= 1 || Math.abs(part.dx) < 2) continue;
+          addStripe(element, part.dx > 0 ? "left" : "right");
+        }
+      }
+      // A thin box pinned to a side of its row is the same stripe, drawn as a child.
+      for (const element of shownElements) {
+        if (inSvg(element) || inChart(element) || inCode(element)) continue;
+        if (styleOf(element).position !== "absolute") continue;
+        const parent = element.parentElement;
+        if (parent === null || !shownSet.has(parent)) continue;
+        const childBox = boxOf(element);
+        const parentBox = boxOf(parent);
+        if (parentBox.width <= 60 || parentBox.height < 24 || parentBox.height >= 400) continue;
+        if (childBox.width < 2 || childBox.width > 6 || childBox.height < parentBox.height * 0.5) continue;
+        if (ownTextOf(element) !== "" || !isVivid(styleOf(element).backgroundColor)) continue;
+        if (exempt("side-stripe", element)) continue;
+        if (Math.abs(childBox.left - parentBox.left) <= 2) addStripe(parent, "left");
+        if (Math.abs(childBox.right - parentBox.right) <= 2) addStripe(parent, "right");
+      }
+      return rows;
+    };
+
+    /* 5. gradients, glows and endless motion (decorative part) --------- */
+    const decorationRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const element of shownElements) {
+        if (inSvg(element) || inCode(element) || inChart(element) || isKeycap(element)) continue;
+        const style = styleOf(element);
+        const box = boxOf(element);
+        if (plainGradient(style.backgroundImage) && !element.matches("select") && !hasMask(style) && !photoVeil(style.backgroundImage, box) && !exempt("decoration", element)) {
+          rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(style.backgroundImage, 80) });
+        }
+        for (const pseudo of ["::before", "::after"] as const) {
+          const pseudoStyle = getComputedStyle(element, pseudo);
+          if (!paintedPseudo(pseudoStyle) || hasMask(pseudoStyle)) continue;
+          if (plainGradient(pseudoStyle.backgroundImage) && !photoVeil(pseudoStyle.backgroundImage, box) && !exempt("decoration", element)) {
+            rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(`${pseudo} ${pseudoStyle.backgroundImage}`, 80) });
+          }
+        }
+        for (const shadow of [style.boxShadow, style.textShadow]) {
+          for (const part of shadowParts(shadow)) {
+            if (part.colour === "" || !isVivid(part.colour)) continue;
+            if (part.blur < 6 || Math.abs(part.dx) >= 1 || Math.abs(part.dy) >= 1) continue;
+            if (exempt("decoration", element)) continue;
+            rows.push({ rule: "decoration", selector: labelOf(element), kind: "glow", detail: truncate(part.raw, 80) });
+          }
+        }
+      }
+      return rows;
+    };
+
+    /* 6. a heading nearer the text above than its own ------------------ */
+    const headingSpacingRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const heading of visibleElements) {
+        if (!/^h[23]$/i.test(heading.tagName) || inSvg(heading) || inCode(heading)) continue;
+        const ownHeading = ownTextOf(heading);
+        if (ownHeading === "") continue;
+        const headingBox = boxOf(heading);
+        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
+        let before = Number.POSITIVE_INFINITY;
+        let after = Number.POSITIVE_INFINITY;
+        for (const entry of inkElements) {
+          if (entry.element === heading || entry.element.contains(heading) || heading.contains(entry.element) || !root.contains(entry.element)) continue;
+          if (entry.box.right <= headingBox.left || entry.box.left >= headingBox.right) continue;
+          if (entry.box.bottom <= headingBox.top + 1) before = Math.min(before, headingBox.top - entry.box.bottom);
+          if (entry.box.top >= headingBox.bottom - 1) after = Math.min(after, entry.box.top - headingBox.bottom);
+        }
+        if (!Number.isFinite(before) || !Number.isFinite(after) || after <= 8) continue;
+        if (before >= after * 1.5 - 1) continue;
+        if (exempt("heading-spacing", heading)) continue;
+        rows.push({
+          rule: "heading-spacing",
+          selector: labelOf(heading),
+          text: truncate(ownHeading, 40),
+          above: Math.round(before),
+          below: Math.round(after),
+        });
+      }
+      return rows;
+    };
+
+    /* 7. unequal heights of neighbouring controls ---------------------- */
+    const CONTROL_SURFACE = "button, a, input, select, textarea, [role=button], [role=tab]";
+    const controlHeightRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      for (const parent of visibleElements) {
+        if (inSvg(parent) || inCode(parent)) continue;
+        const kids = [...parent.children].filter(
+          (child) => child.matches(CONTROL_SURFACE) && shownSet.has(child) && !exempt("control-heights", child),
+        );
+        if (kids.length < 2) continue;
+        const surfaced = kids.filter((child) => {
+          const style = styleOf(child);
+          return readColour(style.backgroundColor).alpha > 0.02 || fourBorders(child);
+        });
+        if (surfaced.length < 2) continue;
+        const first = surfaced[0];
+        if (first === undefined) continue;
+        const firstBox = boxOf(first);
+        const row = surfaced.filter((child) => {
+          const box = boxOf(child);
+          return Math.abs((box.top + box.bottom) / 2 - (firstBox.top + firstBox.bottom) / 2) < 6;
+        });
+        if (row.length < 2) continue;
+        const heights = row.map((child) => Math.round(boxOf(child).height * 10) / 10);
+        if (Math.max(...heights) - Math.min(...heights) <= 1) continue;
+        rows.push({
+          rule: "control-heights",
+          selector: labelOf(parent),
+          heights,
+          labels: row.map((child) => truncate((child.textContent ?? "").trim() || child.getAttribute("aria-label") || child.tagName.toLowerCase(), 24)),
+        });
+      }
+      return rows;
+    };
+
+    /* 8. weight change on selection ------------------------------------ */
+    const SELECTED =
+      '[aria-selected="true"], [aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-checked="true"], [data-state="active"], [data-state="selected"], [data-selected="true"], :checked';
+    const selectionWeightRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const restingPeer = (element: Element): Element | undefined => {
+        const unselected = (candidates: Element[]): Element | undefined =>
+          candidates.find(
+            (candidate) =>
+              candidate !== element && candidate.tagName === element.tagName && isShown(candidate) && !candidate.matches(SELECTED),
+          );
+        const parent = element.parentElement;
+        if (parent === null) return undefined;
+        const direct = unselected([...parent.children]);
+        if (direct !== undefined) return direct;
+        for (const neighbour of [parent.previousElementSibling, parent.nextElementSibling]) {
+          // Only an item beside its own kind (an li beside an li) holds the peer: a logo link
+          // beside a menu has no unselected sibling.
+          if (neighbour === null || neighbour.tagName !== parent.tagName) continue;
+          const found = unselected([...neighbour.querySelectorAll(element.tagName)]);
+          if (found !== undefined) return found;
+        }
+        return undefined;
+      };
+      for (const element of visibleElements) {
+        if (inSvg(element) || inCode(element)) continue;
+        if (!element.matches(SELECTED) || exempt("selection-weight", element)) continue;
+        const sibling = restingPeer(element);
+        if (sibling === undefined) continue;
+        const resting = Number.parseInt(styleOf(sibling).fontWeight, 10) || 400;
+        const chosen = Number.parseInt(styleOf(element).fontWeight, 10) || 400;
+        if (resting === chosen) continue;
+        rows.push({
+          rule: "selection-weight",
+          selector: labelOf(element),
+          text: truncate(ownTextOf(element) || (element.textContent ?? "").trim(), 40),
+          resting,
+          selected: chosen,
+        });
+      }
+      return rows;
+    };
+
+    /* 9. more than one filled button per screen ------------------------ */
+    const FILLED_CONTROL = "button, a, [role=button], input[type=button], input[type=submit], input[type=reset]";
+    interface FilledButton {
+      readonly element: Element;
+      readonly box: DOMRect;
+      readonly text: string;
+      readonly colour: string;
+    }
+    const groundOf = (element: Element): string => {
+      for (let node: Element | null = element.parentElement; node !== null; node = node.parentElement) {
+        const background = styleOf(node).backgroundColor;
+        if (readColour(background).alpha > 0.9) return background;
+      }
+      return "rgb(255, 255, 255)";
+    };
+    const filledButtonRows = (): DesignRow[] => {
+      const rows: DesignRow[] = [];
+      const filled: FilledButton[] = [];
+      for (const element of visibleElements) {
+        if (!element.matches(FILLED_CONTROL) || inSvg(element) || inCode(element)) continue;
+        if (inHeading(element) || element.querySelector("h1, h2, h3, h4, h5, h6") !== null) continue;
+        const style = styleOf(element);
+        if (Number.parseFloat(style.fontSize) >= 24) continue;
+        const raw = (element.textContent ?? "").trim() || (element instanceof HTMLInputElement ? element.value.trim() : "");
+        if (raw === "") continue;
+        const background = style.backgroundColor;
+        if (readColour(background).alpha <= 0.9) continue;
+        const ground = groundOf(element);
+        if (samePainted(background, ground)) continue;
+        // A filled button is a primary one: a vivid fill, or one that stands out against its ground.
+        if (!isVivid(background) && contrastAgainst(background, ground) < 3) continue;
+        if (exempt("filled-buttons", element)) continue;
+        const box = boxOf(element);
+        if (box.height < 24 || box.height >= 90) continue;
+        if (isEmptyExtent(paintedExtent(element, extentOf(box), scrollerElement))) continue;
+        const colour = readColour(background);
+        filled.push({
+          element,
+          box,
+          text: truncate(raw, 24),
+          colour: `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`,
+        });
+      }
+      const byColour = new Map<string, FilledButton[]>();
+      for (const item of filled) {
+        const group = byColour.get(item.colour) ?? [];
+        group.push(item);
+        byColour.set(item.colour, group);
+      }
+      for (const group of byColour.values()) {
+        if (group.length < 2) continue;
+        const sorted = [...group].sort((first, second) => first.box.top - second.box.top);
+        let cluster: typeof sorted = [];
+        let clusterTop = 0;
+        let clusterBottom = 0;
+        const flush = (): void => {
+          const head = cluster[0];
+          if (cluster.length > 1 && head !== undefined) {
+            rows.push({
+              rule: "filled-buttons",
+              selector: labelOf(head.element),
+              count: cluster.length,
+              labels: cluster.map((item) => item.text),
+            });
+          }
+          cluster = [];
+        };
+        for (const item of sorted) {
+          if (cluster.length === 0) {
+            cluster = [item];
+            clusterTop = item.box.top;
+            clusterBottom = item.box.bottom;
+            continue;
+          }
+          const nextBottom = Math.max(clusterBottom, item.box.bottom);
+          if (nextBottom - clusterTop <= viewportHeight) {
+            cluster.push(item);
+            clusterBottom = nextBottom;
+          } else {
+            flush();
+            cluster = [item];
+            clusterTop = item.box.top;
+            clusterBottom = item.box.bottom;
+          }
+        }
+        flush();
+      }
+      return rows;
+    };
+
+    designRows.push(
+      ...capitalRows(),
+      ...separatorRows(),
+      ...nestedBorderRows(),
+      ...sideStripeRows(),
+      ...decorationRows(),
+      ...headingSpacingRows(),
+      ...controlHeightRows(),
+      ...selectionWeightRows(),
+      ...filledButtonRows(),
+    );
+  }
+
   /* links and anchors ----------------------------------------------------- */
   // Only what the browser itself resolved: a fragment is checked against this page,
   // and the caller checks a page link against the pages it was asked to measure.
@@ -1364,8 +2061,91 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     links,
     ids,
     colours,
+    design: designRows,
   };
 };
 
 /** What the orchestrator hands to `page.evaluate`. */
 export const collectLayout = COLLECT;
+
+/**
+ * The motion half of the design pass, read under normal motion preferences: an endless
+ * animation gated behind `prefers-reduced-motion: no-preference` is invisible under the
+ * reduced preference the rest of the measurement uses, and still an endless animation.
+ * An endless animation that shows a live state is reported apart from decoration.
+ */
+export const collectDesignMotion = (settings: DesignSettings): DesignRow[] => {
+  const rows: DesignRow[] = [];
+  const exceptions = settings.exceptions;
+  const classTokensOf = (element: Element): string[] =>
+    (typeof element.className === "string" ? element.className : element.getAttribute("class") ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+  const exempt = (element: Element): boolean => {
+    for (const exception of exceptions) {
+      if (exception.check !== "decoration") continue;
+      if (element.closest(exception.place) !== null) return true;
+    }
+    return false;
+  };
+  const describeTarget = (element: Element): string => {
+    const tag = element.tagName.toLowerCase();
+    const tokens = classTokensOf(element).slice(0, 2);
+    return tokens.length === 0 ? tag : `${tag}.${tokens.join(".")}`;
+  };
+  const motionLabel = (element: Element): string => {
+    const parts = [describeTarget(element)];
+    for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement && parts.length < 3; node = node.parentElement) {
+      parts.unshift(describeTarget(node));
+    }
+    return parts.join(" > ");
+  };
+  const motionShown = (element: Element): boolean => {
+    const box = element.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return false;
+    for (let node: Element | null = element; node && node !== document.documentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) < 0.05) return false;
+    }
+    return true;
+  };
+  const LIVE_CONTAINER = '[role="status"], [role="progressbar"], [role="alert"], [aria-live], [aria-busy="true"], progress, output';
+  const LIVE_CLASS = /(?:^|[-_])(live|recording|spinner|loader|loading|progress|pending|busy|status)(?:[-_]|$)/i;
+  const showsLiveState = (target: Element): boolean => {
+    if (target.closest(LIVE_CONTAINER) !== null) return true;
+    for (let node: Element | null = target, depth = 0; node !== null && depth < 3; node = node.parentElement, depth += 1) {
+      if (classTokensOf(node).some((token) => LIVE_CLASS.test(token))) return true;
+    }
+    return false;
+  };
+  const animations = typeof document.getAnimations === "function" ? document.getAnimations() : [];
+  for (const animation of animations) {
+    if (animation.playState !== "running") continue;
+    // `Animation.effect` is typed as AnimationEffect; only KeyframeEffect carries its target.
+    const effect = animation.effect as (AnimationEffect & { target?: Element | null }) | null;
+    const timing = effect?.getComputedTiming?.();
+    if (!timing || timing.iterations !== Infinity) continue;
+    const target = effect?.target ?? null;
+    if (!(target instanceof Element)) continue;
+    // SVG internals are decoration inside their own drawing; the drawing itself is reported.
+    const drawing = target.closest("svg");
+    if (drawing !== null && drawing !== target) continue;
+    if (!motionShown(target)) continue;
+    const named = animation as { animationName?: string; id?: string };
+    const name =
+      typeof named.animationName === "string" && named.animationName !== ""
+        ? named.animationName
+        : named.id !== undefined && named.id !== ""
+          ? named.id
+          : "script";
+    if (exempt(target)) continue;
+    rows.push({
+      rule: "decoration",
+      selector: motionLabel(target),
+      kind: showsLiveState(target) ? "motion-live" : "motion-decoration",
+      detail: name,
+    });
+  }
+  return rows;
+};

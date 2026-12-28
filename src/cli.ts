@@ -2,8 +2,10 @@
 // `web-quality`: measure a page, print what was measured, exit non-zero on a defect.
 //
 // Usage errors (a flag that does not exist, a page that will not open) exit 2; a page
-// that breaks a floor exits 1; a page that breaks nothing exits 0. Nothing is waived and
-// nothing is suppressed: every finding names the page, the width and the measurement.
+// that breaks a floor exits 1; a page that breaks nothing exits 0. The floors take no
+// exception and nothing is suppressed: every floor finding names the page, the width and
+// the measurement. Only the opt-in design pass allows a warning to be silenced, by a
+// project's web-floor.config naming the check, the place and a reason.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
@@ -220,6 +222,10 @@ async function main(): Promise<number> {
     if (config.routes !== undefined && cli.routes.length === 0 && cli.dir === null) cli.routes = config.routes;
     if (config.widths !== undefined && !cli.widthsGiven) cli.widths = config.widths;
     if (config.storageState !== undefined) storageState = config.storageState;
+    // The config turns the opt-in design pass on only when the command line did not pick the passes itself.
+    if (config.design === true && !cli.checksGiven && !cli.checks.includes("design")) {
+      cli.checks = [...cli.checks, "design"];
+    }
   }
   validateArgs(cli);
   const baseline = cli.baseline === null ? null : { file: cli.baseline, pages: readBaseline(cli.baseline) };
@@ -229,6 +235,7 @@ async function main(): Promise<number> {
     contrastLevel: cli.level,
     tokens: cli.tokens === null ? null : readTokenColours(cli.tokens),
     storageState,
+    exceptions: config?.exceptions ?? [],
     onPage: (report: PageReport) => printPage(report, cli.quiet),
   };
   let result: FloorResult;

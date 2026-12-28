@@ -22,6 +22,7 @@ import { spawnSync } from "node:child_process";
 import { runFloor } from "../src/floor.ts";
 import { openBrowser } from "../src/browser.ts";
 import { collectLayout, type LayoutData } from "../src/collect.ts";
+import { DESIGN_DEFECTS, DESIGN_NOTICE_BLOCK, designSoundPage } from "./design-fixtures.ts";
 import { CHECKS, REFLOW_WIDTH, type CheckName, type Finding, type FloorResult } from "../src/types.ts";
 
 // Bun gives a test or a hook 5 seconds. On a busy computer one page measurement, or closing
@@ -33,7 +34,7 @@ const CLI = join(PACKAGE_ROOT, "src", "cli.ts");
 /** The command `npx` runs: the bundle, started by its own shebang, on the Node on PATH. */
 const BUILT_CLI = join(PACKAGE_ROOT, "dist", "cli.js");
 const WIDTHS = [390, 820];
-const LAYOUT_CHECKS = CHECKS.filter((check) => check !== "axe");
+const LAYOUT_CHECKS = CHECKS.filter((check) => check !== "axe" && check !== "design");
 
 /**
  * A page that breaks no floor: readable ink on white, two like cards that start their
@@ -347,6 +348,11 @@ beforeAll(() => {
   writeFileSync(join(root, "sound.html"), soundPage());
   for (const [name, defect] of Object.entries(DEFECTS)) writeFileSync(join(root, name), defect.edit(soundPage()));
   writeFileSync(join(root, AXE_DEFECT.name), AXE_DEFECT.edit(soundPage()));
+  writeFileSync(join(root, "design-sound.html"), designSoundPage());
+  for (const [name, defect] of Object.entries(DESIGN_DEFECTS)) {
+    writeFileSync(join(root, name), designSoundPage().replace("</main>", `${defect.block}\n</main>`));
+  }
+  writeFileSync(join(root, "design-notice.html"), designNoticePage());
 });
 
 afterAll(() => {
@@ -1905,6 +1911,97 @@ describe("the command line", () => {
   });
 });
 
+
+/** The floor-sound page with a side stripe: the design pass is the only pass that finds it. */
+function designNoticePage(): string {
+  return soundPage().replace("</main>", `${DESIGN_NOTICE_BLOCK}\n</main>`);
+}
+
+describe("the opt-in design pass", () => {
+  // Each design page is measured once, by the first test that reads it, like every other page here.
+  const designRuns = new Map<string, Promise<Awaited<ReturnType<typeof runFloor>>>>();
+  function designRun(name: string): Promise<Awaited<ReturnType<typeof runFloor>>> {
+    const started = designRuns.get(name);
+    if (started !== undefined) return started;
+    const widths = name === "design-sound.html" ? WIDTHS : [390];
+    const run = runFloor({ targets: [target(name)], widths, checks: ["design"] });
+    designRuns.set(name, run);
+    return run;
+  }
+  async function designFindingsOn(name: string): Promise<readonly Finding[]> {
+    return (await designRun(name)).findings;
+  }
+
+  test("the sound page, carrying every allowed pattern, reports nothing", async () => {
+    const sound = await designRun("design-sound.html");
+    expect(sound.pages.map((page) => page.width)).toEqual([...WIDTHS]);
+    expect(sound.findings).toEqual([]);
+  });
+
+  for (const [name, defect] of Object.entries(DESIGN_DEFECTS)) {
+    test(`${name} reports ${defect.rule} and nothing else`, async () => {
+      const findings = await designFindingsOn(name);
+      expect({
+        name,
+        count: findings.length,
+        checks: [...new Set(findings.map((finding) => finding.check))],
+        warnings: findings.every((finding) => finding.severity === "warning"),
+        prefixes: findings.every((finding) => finding.message.startsWith(defect.rule)),
+      }).toEqual({ name, count: defect.count, checks: ["design"], warnings: true, prefixes: true });
+    });
+  }
+
+  test("endless motion that shows a live state is reported apart from decoration", async () => {
+    const messages = (await designFindingsOn("design-motion.html")).map((finding) => finding.message);
+    expect(messages).toHaveLength(4);
+    expect(messages.filter((message) => message.includes("to show a live state"))).toHaveLength(1);
+    expect(messages.filter((message) => message.includes("to show a live state"))[0]).toContain("design-pulse");
+    expect(messages.filter((message) => message.includes("design-sway"))).toHaveLength(2);
+    expect(messages.filter((message) => message.includes("design-marquee"))).toHaveLength(1);
+  });
+
+  test("the pass is skipped when only another pass is selected", async () => {
+    const result = await runFloor({ targets: [target("design-separators.html")], widths: [390], checks: ["vitals"] });
+    expect(result.findings).toEqual([]);
+  }, 60_000);
+
+  test("an exception silences only its own check at its own place", async () => {
+    const stripeCount = DESIGN_DEFECTS["design-side-stripe.html"]?.count ?? 0;
+    const silenced = await runFloor({
+      targets: [target("design-side-stripe.html")],
+      widths: [390],
+      checks: ["design"],
+      exceptions: [{ check: "side-stripe", place: "main", reason: "the notice marks the deadline" }],
+    });
+    expect(silenced.findings).toEqual([]);
+    const otherCheck = await runFloor({
+      targets: [target("design-side-stripe.html")],
+      widths: [390],
+      checks: ["design"],
+      exceptions: [{ check: "capitals", place: "main", reason: "the notice marks the deadline" }],
+    });
+    expect(otherCheck.findings).toHaveLength(stripeCount);
+    const otherPlace = await runFloor({
+      targets: [target("design-side-stripe.html")],
+      widths: [390],
+      checks: ["design"],
+      exceptions: [{ check: "side-stripe", place: ".elsewhere", reason: "the notice marks the deadline" }],
+    });
+    expect(otherPlace.findings).toHaveLength(stripeCount);
+  }, 120_000);
+
+  test("a place the browser cannot parse as a selector is a refused configuration", async () => {
+    await expect(
+      runFloor({
+        targets: [target("design-side-stripe.html")],
+        widths: [390],
+        checks: ["design"],
+        exceptions: [{ check: "side-stripe", place: "div[", reason: "the notice marks the deadline" }],
+      }),
+    ).rejects.toThrow('design exception place the browser cannot parse as a selector: "div["');
+  }, 60_000);
+});
+
 describe("the built command, on Node", () => {
   beforeAll(() => {
     const built = spawnSync(process.execPath, ["run", "build"], { cwd: PACKAGE_ROOT, encoding: "utf8" });
@@ -1916,11 +2013,71 @@ describe("the built command, on Node", () => {
     return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
   }
 
+  function builtIn(directory: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(BUILT_CLI, args, { cwd: directory, encoding: "utf8" });
+    return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  }
+
   test("--help prints the usage page and exits 0", () => {
     const run = built("--help");
     expect(run.status).toBe(0);
     expect(run.stdout).toContain("measure <url>");
+    expect(run.stdout).toContain("--design");
+    expect(run.stdout).toContain("design        opt-in, off by default");
   });
+
+  test("the design pass stays off unless --design or --checks design turns it on", () => {
+    const one = folderWith("design-notice.html");
+    const plain = built("--dir", one, "--widths", "390");
+    expect(plain.status).toBe(0);
+    expect(plain.stdout).not.toContain("warning · design");
+    expect(plain.stdout).toContain("0 problems.");
+    const asked = built("--dir", one, "--design", "--widths", "390");
+    expect(asked.status).toBe(0);
+    expect(asked.stdout).toContain("warning · design · design-notice.html @390px · side-stripe:");
+    expect(asked.stdout).toContain("0 problems, 1 warning(s) to confirm.");
+    const only = built("--dir", one, "--checks", "design", "--widths", "390");
+    expect(only.status).toBe(0);
+    expect(only.stdout).toContain("warning · design · design-notice.html @390px · side-stripe:");
+    expect(only.stdout).toContain("web-quality: 1 page measurement(s), 0 problems, 1 warning(s) to confirm.");
+  }, 480_000);
+
+  test("design: true in web-floor.config turns the pass on, and --checks overrides the switch", () => {
+    const one = folderWith("design-notice.html");
+    writeFileSync(join(one, "web-floor.config.json"), JSON.stringify({ design: true }));
+    const on = builtIn(one, "--dir", ".", "--widths", "390");
+    expect(on.status).toBe(0);
+    expect(on.stdout).toContain("warning · design · design-notice.html @390px · side-stripe:");
+    expect(on.stdout).toContain("1 warning(s) to confirm");
+    const override = builtIn(one, "--dir", ".", "--checks", "contrast", "--widths", "390");
+    expect(override.status).toBe(0);
+    expect(override.stdout).not.toContain("warning · design");
+    expect(override.stdout).toContain("0 problems.");
+  }, 480_000);
+
+  test("a design exception needs a reason and can silence only a design check at its place", () => {
+    const one = folderWith("design-notice.html");
+    const write = (exceptions: unknown): void => {
+      writeFileSync(join(one, "web-floor.config.json"), JSON.stringify({ design: true, exceptions }));
+    };
+    write([{ check: "side-stripe", place: ".notice", reason: "the notice marks the deadline" }]);
+    const silenced = builtIn(one, "--dir", ".", "--widths", "390");
+    expect(silenced.status).toBe(0);
+    expect(silenced.stdout).not.toContain("warning · design");
+    expect(silenced.stdout).toContain("0 problems.");
+    write([{ check: "side-stripe", place: ".notice" }]);
+    const refused = builtIn(one, "--dir", ".", "--widths", "390");
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain("exceptions[0] declares no reason");
+    write([{ check: "contrast", place: ".notice", reason: "it reads fine to me" }]);
+    const floor = builtIn(one, "--dir", ".", "--widths", "390");
+    expect(floor.status).toBe(2);
+    expect(floor.stderr).toContain("the floors take no exception");
+    write([{ check: "side-stripe", place: "div[", reason: "the notice marks the deadline" }]);
+    const badSelector = builtIn(one, "--dir", ".", "--widths", "390");
+    expect(badSelector.status).toBe(2);
+    expect(badSelector.stderr).toContain("design exception place the browser cannot parse as a selector");
+  }, 120_000);
 
   test("a page that breaks nothing exits 0 after every pass", () => {
     const one = mkdtempSync(join(tmpdir(), "web-floor-node-"));

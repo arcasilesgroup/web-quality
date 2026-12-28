@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { USAGE, UsageError, parseArgs, routesOf, validateArgs } from "../src/args.ts";
-import { CHECKS, DEFAULT_WIDTHS } from "../src/types.ts";
+import { CHECKS, DEFAULT_CHECKS, DEFAULT_WIDTHS } from "../src/types.ts";
 
 /** The error message of a refused line, or a failure naming what was accepted instead. */
 function refusal(argv: readonly string[]): string {
@@ -17,13 +17,28 @@ function refusal(argv: readonly string[]): string {
 }
 
 describe("the defaults", () => {
-  test("every pass runs, at four widths, at AA, printing progress", () => {
+  test("every pass except the opt-in design pass runs, at four widths, at AA, printing progress", () => {
     const cli = parseArgs(["--dir", "dist"]);
-    expect(cli.checks).toEqual([...CHECKS]);
+    expect(cli.checks).toEqual([...DEFAULT_CHECKS]);
+    expect(cli.checks).not.toContain("design");
     expect(cli.widths).toEqual([...DEFAULT_WIDTHS]);
     expect(cli.level).toBe("aa");
     expect(cli.quiet).toBe(false);
     expect(cli.dir).toBe("dist");
+  });
+
+  test("--design turns the opt-in pass on beside the default passes", () => {
+    const cli = parseArgs(["--dir", "dist", "--design"]);
+    expect(cli.design).toBe(true);
+    expect(cli.checks).toEqual([...DEFAULT_CHECKS, "design"]);
+    expect(parseArgs(["--dir", "dist"]).design).toBe(false);
+  });
+
+  test("--checks design runs the design pass alone, and counts as given", () => {
+    const cli = parseArgs(["--dir", "dist", "--checks", "design"]);
+    expect(cli.checks).toEqual(["design"]);
+    expect(cli.checksGiven).toBe(true);
+    expect(parseArgs(["--dir", "dist"]).checksGiven).toBe(false);
   });
 
   test("--widths counts as given, so a config file cannot override it", () => {
@@ -120,6 +135,7 @@ describe("reading a line of flags", () => {
     expect(parseArgs(["--help"]).help).toBe(true);
     expect(USAGE).toContain("measure <url>");
     for (const check of CHECKS) expect(USAGE).toContain(check);
+    expect(USAGE).toContain("--design");
     expect(USAGE).toContain("0  nothing to fix");
     expect(USAGE).toContain("2  a usage or configuration error");
   });

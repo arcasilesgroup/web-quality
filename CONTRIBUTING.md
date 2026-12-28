@@ -10,8 +10,11 @@ teach, and the README states for a reader.
 - **Never silence a linter or the type checker**: no `oxlint-disable`, no `@ts-ignore`, no
   narrowing that only satisfies the compiler.
 - **No secrets, no personal data, no machine-specific absolute paths** in any file.
-- **No waiver in the product.** A finding is fixed in the page or it fails the run. A feature
-  request for an ignore file is a change to what this tool is, and needs the maintainer.
+- **The floors take no exception.** A floor finding is fixed in the page or it fails the run. Only
+  the opt-in design pass allows a warning to be silenced, by naming the check, the place and a
+  reason in the project's `web-floor.config.*`; a feature request for anything wider is a change to
+  what this tool is, and needs the maintainer. Design fixture pages live in
+  `tests/design-fixtures.ts`.
 - **Green gate before "done"**: show the output of the command that proves it.
 
 ## Setup

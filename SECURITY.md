@@ -75,7 +75,8 @@ Only the current major line receives security fixes; an older line is archived a
   launched. When Playwright's cache does not hold that build, Playwright's own installer downloads
   it once. An air-gapped machine cannot measure until that build is copied into Playwright's cache
   from a machine that has it.
-- **Nothing is waived.** There is no ignore file, no suppression comment and no baseline that
+- **The floors are never waived.** There is no ignore file, no suppression comment and no baseline that
   turns a defect into a pass; `--baseline` reports how text moved since a previous run, and fails
   the run only when the anchors it compares — this run's or the baseline's — were cut short by the
-  text-run ceiling.
+  text-run ceiling. Only the opt-in design pass allows a warning to be silenced, by naming the
+  check, the place and a reason in the project's `web-floor.config.*`; the floors take no exception.
