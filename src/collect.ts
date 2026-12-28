@@ -1677,19 +1677,23 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       const rows: DesignRow[] = [];
       for (const element of visibleElements) {
         if (inSvg(element) || inCode(element)) continue;
-        if (!/[·|•]/.test(ownTextOf(element))) continue;
-        // A line built of links keeps its separator only in the text of its children.
-        const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (text === "") continue;
-        const separator = /[·|•]/.exec(text)?.[0];
+        const own = ownTextOf(element);
+        const separator = /[·|•]/.exec(own)?.[0];
         if (separator === undefined) continue;
-        if (!/\S\s*[·|•]\s*\S/.test(text) && !/^[·|•]$/.test(text)) continue;
+        // A line built of links has its separators in this element's own text and its words in its
+        // children; a separator inside a child element (a code command) is not between words.
+        const tested = [...element.childNodes]
+          .map((node) => (node.nodeType === 3 ? (node.textContent ?? "") : (node.textContent ?? "").replace(/[·|•]/g, " ")))
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!/\S\s*[·|•]\s*\S/.test(tested) && !/^[·|•]$/.test(tested)) continue;
         if (inHeading(element)) {
-          const parts = text.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
+          const parts = tested.split(/[·|•]/).map((part) => part.trim()).filter(Boolean);
           if (parts.length >= 2 && parts.every((part) => part.split(/\s+/).filter(Boolean).length >= 2)) continue;
         }
         if (exempt("separators", element)) continue;
-        rows.push({ rule: "separators", selector: labelOf(element), text: truncate(text, 64), separator });
+        rows.push({ rule: "separators", selector: labelOf(element), text: truncate(tested, 64), separator });
       }
       return rows;
     };
@@ -1818,7 +1822,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         const ownHeading = ownTextOf(heading);
         if (ownHeading === "") continue;
         const headingBox = boxOf(heading);
-        const root = heading.closest("section, article, main, li, [role=dialog]") ?? document.body;
+        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
         let before = Number.POSITIVE_INFINITY;
         let after = Number.POSITIVE_INFINITY;
         for (const entry of inkElements) {

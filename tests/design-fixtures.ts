@@ -8,8 +8,8 @@
  * joined by a separator, a one-colour gradient, a photo veil, a select arrow, key caps,
  * code, chart bars, a checkbox face inside its bordered label, a headline colour plate,
  * a gradient hidden behind hover, a parked skip link beside one filled button, a filled
- * button clipped out by an overflow box, a bold logo link beside the menu and a news list
- * whose date ends one item.
+ * button clipped out by an overflow box, a bold logo link beside the menu, a news list
+ * whose date ends one item and a bulleted line holding a code command.
  */
 export function designSoundPage(): string {
   return `<!doctype html>
@@ -112,6 +112,7 @@ export function designSoundPage(): string {
   <div class="chart" aria-hidden="true"><div class="bar" style="height: 40px"></div><div class="bar" style="height: 72px"></div><div class="bar" style="height: 56px; background: linear-gradient(180deg, #3366ff, #ff3366)"></div></div>
   <div class="tools"><kbd>Ctrl</kbd><kbd>K</kbd><span class="keycap">Esc</span></div>
   <pre class="code"><code>const answer = 42;</code></pre>
+  <p class="step-line">• Run <code>cat notes | sort</code></p>
   <div class="actions"><a class="cta" href="#top">Read the method</a><button class="outline" type="button">Open the notes</button></div>
   <div class="grey-band"><button class="white-btn" type="button">Keep notes</button><button class="white-btn" type="button">Share page</button></div>
   <article>
@@ -216,11 +217,17 @@ export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; r
   },
   "design-heading-spacing.html": {
     rule: "heading-spacing:",
-    count: 1,
+    count: 2,
     block: `  <section class="spacing-block">
     <p style="font-size: 18px; margin: 0 0 4px">Introducing the section at normal reading size.</p>
     <h3 style="font-size: 28px; margin: 0 0 24px">Tight heading</h3>
     <p style="margin: 0">Body copy that belongs to the heading sits far below it.</p>
+  </section>
+  <section class="spacing-list">
+    <ul style="list-style: none; padding: 0; margin: 0">
+      <li style="margin: 0 0 8px"><p style="margin: 0 0 4px">Copy that ends the item above.</p></li>
+      <li><h3 style="font-size: 28px; margin: 0 0 24px">List heading</h3><p style="margin: 0">Body copy belonging to the list heading.</p></li>
+    </ul>
   </section>`,
   },
   "design-control-heights.html": {
