@@ -1439,7 +1439,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
   const designSettings = settings.design ?? null;
   if (designSettings !== null) {
     const exceptions = designSettings.exceptions;
-    const shownElements = walkedElements.filter((element) => isShown(element));
+    // An element parked out of the page (a skip link at top: -64px) shares no screen with anything.
+    const shownElements = walkedElements.filter((element) => {
+      if (!isShown(element)) return false;
+      const box = element.getBoundingClientRect();
+      return box.right + window.scrollX > 0 && box.bottom + window.scrollY > 0;
+    });
     const visibleElements = shownElements.filter((element) => !isDecorative(element));
     const shownSet = new Set(shownElements);
 
@@ -1530,11 +1535,13 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       readonly blur: number;
       readonly raw: string;
     }
+    // Colour syntaxes kept as written by the browser: lab and lch included, as readColour reads them.
+    const COLOUR_FUNCTION = "(?:rgba?|color|oklch|oklab|hsla?|lab|lch)\\([^)]*\\)";
     const shadowParts = (shadow: string): ShadowPart[] =>
       shadow === "none" || shadow === ""
         ? []
         : shadow.split(/,(?![^(]*\))/).map((part) => {
-            const colour = /(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)/i.exec(part)?.[0] ?? "";
+            const colour = new RegExp(COLOUR_FUNCTION, "i").exec(part)?.[0] ?? "";
             const lengths = colour === "" ? [] : (part.replace(colour, "").match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
             return {
               inset: /\binset\b/.test(part),
@@ -1560,10 +1567,11 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         const h = Math.min(box.bottom, photo.bottom) - Math.max(box.top, photo.top);
         return w > 0 && h > 0 && w * h > 0.3 * box.width * box.height;
       });
+    const gradientStops = (image: string): string[] =>
+      [...image.matchAll(new RegExp(`${COLOUR_FUNCTION}|#[0-9a-f]{3,8}`, "gi"))].map((match) => match[0]);
     const distinctStops = (image: string): number => {
-      const stops = [...image.matchAll(/(?:rgba?|color|oklch|oklab|hsla?)\([^)]*\)|#[0-9a-f]{3,8}/gi)].map((match) => match[0]);
       const colours = new Set(
-        stops.map((stop) => {
+        gradientStops(image).map((stop) => {
           const colour = readColour(stop);
           return `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`;
         }),
@@ -1571,6 +1579,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       return colours.size;
     };
     const plainGradient = (image: string): boolean => /gradient\(/i.test(image) && !/url\(/i.test(image) && distinctStops(image) >= 2;
+    // Only a see-through gradient is a veil over a photo: an opaque gradient stays decoration.
+    const photoVeil = (image: string, box: DOMRect): boolean =>
+      photoAt(box) && gradientStops(image).some((stop) => readColour(stop).alpha < 0.95);
     const inkElements = visibleElements
       .map((element) => {
         const own = ownTextOf(element);
@@ -1615,8 +1626,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         if (ownHeading === "") continue;
         const headingBox = boxOf(heading);
         const headingSize = Number.parseFloat(styleOf(heading).fontSize);
-        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
-        if (root === null) continue;
+        const root = heading.closest("section, article, main, li, [role=dialog]") ?? document.body;
         const above = inkElements
           .filter((entry) => entry.own !== "" && entry.element !== heading && !heading.contains(entry.element) && !entry.element.contains(heading))
           .filter((entry) => root.contains(entry.element) && entry.element.closest("nav, button, a") === null)
@@ -1667,7 +1677,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
       const rows: DesignRow[] = [];
       for (const element of visibleElements) {
         if (inSvg(element) || inCode(element)) continue;
-        const text = ownTextOf(element);
+        if (!/[·|•]/.test(ownTextOf(element))) continue;
+        // A line built of links keeps its separator only in the text of its children.
+        const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
         if (text === "") continue;
         const separator = /[·|•]/.exec(text)?.[0];
         if (separator === undefined) continue;
@@ -1700,7 +1712,8 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         ),
       );
       for (const element of bordered) {
-        if (isControl(element)) continue;
+        // A control's own face (a drawn checkbox inside its label) is not a border inside a border.
+        if (isControl(element) || element.closest("button, label") !== null) continue;
         let outer: Element | null = element.parentElement;
         while (outer !== null && !bordered.has(outer)) outer = outer.parentElement;
         if (outer === null) continue;
@@ -1775,13 +1788,13 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         if (inSvg(element) || inCode(element) || inChart(element) || isKeycap(element)) continue;
         const style = styleOf(element);
         const box = boxOf(element);
-        if (plainGradient(style.backgroundImage) && !element.matches("select") && !hasMask(style) && !photoAt(box) && !exempt("decoration", element)) {
+        if (plainGradient(style.backgroundImage) && !element.matches("select") && !hasMask(style) && !photoVeil(style.backgroundImage, box) && !exempt("decoration", element)) {
           rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(style.backgroundImage, 80) });
         }
         for (const pseudo of ["::before", "::after"] as const) {
           const pseudoStyle = getComputedStyle(element, pseudo);
           if (!paintedPseudo(pseudoStyle) || hasMask(pseudoStyle)) continue;
-          if (plainGradient(pseudoStyle.backgroundImage) && !photoAt(box) && !exempt("decoration", element)) {
+          if (plainGradient(pseudoStyle.backgroundImage) && !photoVeil(pseudoStyle.backgroundImage, box) && !exempt("decoration", element)) {
             rows.push({ rule: "decoration", selector: labelOf(element), kind: "gradient", detail: truncate(`${pseudo} ${pseudoStyle.backgroundImage}`, 80) });
           }
         }
@@ -1805,8 +1818,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         const ownHeading = ownTextOf(heading);
         if (ownHeading === "") continue;
         const headingBox = boxOf(heading);
-        const root = heading.closest("section, article, main, [role=dialog]") ?? document.body;
-        if (root === null) continue;
+        const root = heading.closest("section, article, main, li, [role=dialog]") ?? document.body;
         let before = Number.POSITIVE_INFINITY;
         let after = Number.POSITIVE_INFINITY;
         for (const entry of inkElements) {
@@ -1880,7 +1892,9 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         const direct = unselected([...parent.children]);
         if (direct !== undefined) return direct;
         for (const neighbour of [parent.previousElementSibling, parent.nextElementSibling]) {
-          if (neighbour === null) continue;
+          // Only an item beside its own kind (an li beside an li) holds the peer: a logo link
+          // beside a menu has no unselected sibling.
+          if (neighbour === null || neighbour.tagName !== parent.tagName) continue;
           const found = unselected([...neighbour.querySelectorAll(element.tagName)]);
           if (found !== undefined) return found;
         }
@@ -1907,6 +1921,12 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
 
     /* 9. more than one filled button per screen ------------------------ */
     const FILLED_CONTROL = "button, a, [role=button], input[type=button], input[type=submit], input[type=reset]";
+    interface FilledButton {
+      readonly element: Element;
+      readonly box: DOMRect;
+      readonly text: string;
+      readonly colour: string;
+    }
     const groundOf = (element: Element): string => {
       for (let node: Element | null = element.parentElement; node !== null; node = node.parentElement) {
         const background = styleOf(node).backgroundColor;
@@ -1916,7 +1936,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
     };
     const filledButtonRows = (): DesignRow[] => {
       const rows: DesignRow[] = [];
-      const filled: { element: Element; box: DOMRect; text: string; colour: string }[] = [];
+      const filled: FilledButton[] = [];
       for (const element of visibleElements) {
         if (!element.matches(FILLED_CONTROL) || inSvg(element) || inCode(element)) continue;
         if (inHeading(element) || element.querySelector("h1, h2, h3, h4, h5, h6") !== null) continue;
@@ -1933,6 +1953,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         if (exempt("filled-buttons", element)) continue;
         const box = boxOf(element);
         if (box.height < 24 || box.height >= 90) continue;
+        if (isEmptyExtent(paintedExtent(element, extentOf(box), scrollerElement))) continue;
         const colour = readColour(background);
         filled.push({
           element,
@@ -1941,7 +1962,7 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
           colour: `${colour.r},${colour.g},${colour.b},${Math.round(colour.alpha * 1000)}`,
         });
       }
-      const byColour = new Map<string, { element: Element; box: DOMRect; text: string; colour: string }[]>();
+      const byColour = new Map<string, FilledButton[]>();
       for (const item of filled) {
         const group = byColour.get(item.colour) ?? [];
         group.push(item);

@@ -244,7 +244,7 @@ describe("the nine design checks in words", () => {
   test("heading spacing, control heights, selection weight and filled buttons", () => {
     expect(
       one({ rule: "heading-spacing", selector: "h2.title", text: "Follow us", above: 22, below: 46 })[0]?.message,
-    ).toBe('heading-spacing: h2.title "Follow us" sits 22px from the text above and 46px from its own text');
+    ).toBe('heading-spacing: h2.title "Follow us" sits 22px from the text above and 46px from its own text (the space above should be at least 1.5 times the space below)');
     expect(
       one({ rule: "control-heights", selector: "div.actions", heights: [32, 40], labels: ["Save", "Cancel"] })[0]?.message,
     ).toBe('control-heights: div.actions holds controls 32px, 40px tall side by side ("Save", "Cancel")');
@@ -253,6 +253,6 @@ describe("the nine design checks in words", () => {
     ).toBe('selection-weight: a.tab "Tech" changes weight from 500 to 600 when selected');
     expect(
       one({ rule: "filled-buttons", selector: "button.accept", count: 2, labels: ["Accept", "Reject"] })[0]?.message,
-    ).toBe('filled-buttons: 2 filled buttons share one screen ("Accept", "Reject")');
+    ).toBe('filled-buttons: button.accept is one of 2 filled buttons on one screen ("Accept", "Reject")');
   });
 });

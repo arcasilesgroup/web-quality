@@ -1,13 +1,12 @@
 # @arcasiles/web-quality
 
 Measure a rendered web page and get numbers back: the contrast a reader actually gets, the box a
-finger actually gets, the links that do not answer. No model and no telemetry; the floors hold
-to WCAG numbers, and the opt-in design pass states plainly what it saw for a person to confirm
-or except — the requests it starts are one navigation per page and width it measures plus one for
-the reflow pass, a HEAD per same-origin page link at each width (a GET when the server answers 405),
-and the one-time download of its pinned browser on a machine that does not hold it yet. The page
-itself loads whatever it references, third-party scripts and fonts included, as it does in any
-browser.
+finger actually gets, the links that do not answer. No model and no telemetry. Some floors hold to
+WCAG numbers; the opt-in design pass states plainly what it saw for a person to confirm or except.
+A run starts one navigation per page at each width it measures plus one for the reflow pass, a HEAD
+per same-origin page link at each width (a GET when the server answers 405), and the one-time
+download of its pinned browser on a machine that does not hold it yet. The page itself loads
+whatever it references, third-party scripts and fonts included, as it does in any browser.
 
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
@@ -170,17 +169,18 @@ letter, text typed in capitals (a single word anywhere, or a multi-word label in
 zero-padded number such as `01`, and a small label over a heading. Acronyms (up to five letters,
 such as `ACID`), multi-word names typed by people outside controls, and words in `code`, `pre`,
 `kbd`, `samp` or SVG are not reported. A label belongs only to a heading in its own section,
-article, main or dialog.
-2. `separators` — `·`, `|` or `•` joining words, with a multi-word heading between two multi-word
-parts left alone.
-3. `nested-borders` — a four-sided bordered box inside another; a control, a key cap, code, a
-chart and a table cell are left alone.
+article, main, li or dialog.
+2. `separators` — `·`, `|` or `•` joining words; a heading whose every part holds two or more
+words is left alone.
+3. `nested-borders` — a four-sided bordered box inside another; a control, the face inside a button
+or label, a key cap, code, a chart and a table cell are left alone.
 4. `side-stripe` — a vivid left or right border of 2px or more that is wider than the opposite
 side, a painted absolutely positioned `::before` or `::after`, a thin inset shadow, or a thin child
 box pinned to the side of its row at least half the row's height. Only a vivid colour counts.
 5. `decoration` — a gradient of two or more colours, a coloured glow, and endless animations.
-One-colour gradients, photo veils (over an image, video, picture, canvas or a CSS background
-photo), a `select` arrow, masked elements, key caps and chart bars are left alone. An endless
+One-colour gradients, a see-through gradient veiling a photo (an image, video, picture, canvas or
+a CSS background photo), a `select` arrow, masked elements, key caps and chart bars are left
+alone. An endless
 animation that shows a live state (`role="status"`, `aria-live`, a progress bar, or a `live`,
 `recording`, `spinner`, `loading`, `progress`, `pending`, `busy` or `status` class) is reported
 apart from decoration; animations are read under normal motion preferences, so a loop gated behind
@@ -191,7 +191,7 @@ apart from decoration; animations are read under normal motion preferences, so a
 1px.
 8. `selection-weight` — a selected item (`aria-selected`, `aria-current`, `aria-pressed`,
 `aria-checked`, `data-state`, `:checked`) whose font weight differs from an unselected item of the
-same tag in the same parent or in the neighbouring item.
+same tag in the same parent or in a neighbouring item of the parent's tag.
 9. `filled-buttons` — two or more primary buttons of one fill colour sharing a screen; a fill is
 primary when it is vivid or stands at least 3:1 against its ground.
 

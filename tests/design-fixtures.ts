@@ -1,12 +1,15 @@
 // The design pass fixtures: one sound page carrying every pattern the pass must leave alone,
-// and one broken page per rule, each the sound page with one fault added. Kept beside the
-// browser suite so the same pages prove the pass in evidence runs too.
+// and one broken page per rule, each the sound page with that rule's faults added. Kept beside
+// the browser suite so the same pages prove the pass in evidence runs too.
 
 /**
  * A page that breaks none of the nine design checks, carrying every pattern the pass must
  * leave alone: an acronym, a typed multi-word name in a heading, a multi-word heading
  * joined by a separator, a one-colour gradient, a photo veil, a select arrow, key caps,
- * code, chart bars, a control inside a bordered box and a headline colour plate.
+ * code, chart bars, a checkbox face inside its bordered label, a headline colour plate,
+ * a gradient hidden behind hover, a parked skip link beside one filled button, a filled
+ * button clipped out by an overflow box, a bold logo link beside the menu and a news list
+ * whose date ends one item.
  */
 export function designSoundPage(): string {
   return `<!doctype html>
@@ -49,10 +52,29 @@ export function designSoundPage(): string {
   .grey-band { display: flex; gap: 12px; align-items: center; background: #e8e8e8; padding: 12px; margin: 0 0 16px; max-width: 320px; }
   .white-btn { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid #999999; background: #ffffff; color: #1a1a1a; font: inherit; }
   .item-date { display: block; font-size: 12px; margin: 0; }
+  .skip-link { position: absolute; top: -64px; left: 8px; display: inline-flex; align-items: center; height: 40px; padding: 0 16px; background: #1a1a1a; color: #ffffff; font: inherit; text-decoration: none; }
+  .hero-actions { margin: 0 0 16px; }
+  .primary { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 0; background: #1a1a1a; color: #ffffff; font: inherit; }
+  .clip-shelf { position: relative; overflow: hidden; width: 120px; height: 48px; margin: 0 0 16px; }
+  .clipped-button { position: absolute; left: 180px; top: 0; width: 100px; height: 40px; border: 0; background: #1a1a1a; color: #ffffff; font: inherit; }
+  .site-header { display: flex; align-items: center; justify-content: space-between; margin: 0 0 16px; }
+  .site-header .logo { font-weight: 700; color: #1a1a1a; text-decoration: none; }
+  .site-header .menu a { color: #1a1a1a; margin-left: 12px; text-decoration: none; }
+  .tick-field { display: flex; align-items: center; gap: 8px; border: 1px solid #999999; padding: 10px 12px; margin: 0 0 16px; max-width: 320px; }
+  .tick-face { display: inline-block; width: 16px; height: 16px; border: 2px solid #1a1a1a; border-radius: 4px; }
+  .hover-fade { position: relative; padding: 10px 0; margin: 0 0 8px; }
+  .hover-fade::after { content: ""; position: absolute; inset: 0; opacity: 0; background: linear-gradient(90deg, #3366ff, #ff3366); }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#top">Skip to content</a>
+<header class="site-header">
+  <a class="logo" href="#top" aria-current="page">Field Notes</a>
+  <nav class="menu"><a href="#top">Guides</a><a href="#top">About</a></nav>
+</header>
 <main id="top">
+  <div class="hero-actions"><button class="primary" type="button">Open the notes</button></div>
+  <div class="clip-shelf"><button class="clipped-button" type="button">Hidden action</button></div>
   <article>
     <h2>Reading the floor · Measuring the page</h2>
     <p class="lead">A stylesheet is a claim. The painted pixel is the evidence.</p>
@@ -75,7 +97,12 @@ export function designSoundPage(): string {
     <label for="email">Email address</label>
     <input id="email" type="email" value="reader@example.test">
   </div>
+  <label class="tick-field">
+    <span class="tick-face" aria-hidden="true"></span>
+    <span>Send the monthly notes</span>
+  </label>
   <div class="wash">One-colour wash behind this sentence.</div>
+  <p class="hover-fade">A row that shows a gradient only on hover.</p>
   <figure class="photo">
     <img src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120'%3E%3Crect width='320' height='120' fill='%23888888'/%3E%3C/svg%3E" width="320" height="120" alt="">
     <div class="veil">Caption over a photo</div>
@@ -95,6 +122,12 @@ export function designSoundPage(): string {
     <h2>Next item heading</h2>
     <p>The date above belongs to the item before.</p>
   </article>
+  <section class="news">
+    <ul class="news-list" style="list-style: none; padding: 0; margin: 0 0 16px">
+      <li style="margin: 0 0 8px"><p style="margin: 0 0 4px">First release note.</p><small class="item-date">9 April</small></li>
+      <li><h3 style="font-size: 28px; margin: 0 0 4px">Second release note</h3><p style="margin: 0">Copy for the second item.</p></li>
+    </ul>
+  </section>
   <p><span class="term">ACID</span></p>
 </main>
 </body>
@@ -103,9 +136,10 @@ export function designSoundPage(): string {
 }
 
 /**
- * One page per design rule, each the sound page with exactly one fault added. `rule` is the
+ * One page per design rule, each the sound page with that rule's faults added. `rule` is the
  * prefix every finding of that page starts with; motion carries a decorative loop, a live
- * state loop and a loop declared only under normal motion preferences.
+ * state loop, a loop declared only under normal motion preferences and a scrolling line that
+ * begins with a live word.
  */
 export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; readonly rule: string; readonly count: number }>> = {
   "design-capitals.html": {
@@ -124,13 +158,15 @@ export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; r
   },
   "design-separators.html": {
     rule: "separators:",
-    count: 1,
-    block: `  <p class="meta">Free public search · No account needed</p>`,
+    count: 2,
+    block: `  <p class="meta">Free public search · No account needed</p>
+  <p class="links"><a href="#top">Privacy</a> · <a href="#top">Terms</a> · <a href="#top">Contact</a></p>`,
   },
   "design-nested-borders.html": {
     rule: "nested-borders:",
-    count: 1,
-    block: `  <div class="panel" style="border: 1px solid #999999; padding: 12px"><div class="inner" style="border: 1px solid #cccccc; padding: 12px">A second border sits inside the first one here.</div></div>`,
+    count: 2,
+    block: `  <div class="panel" style="border: 1px solid #999999; padding: 12px"><div class="inner" style="border: 1px solid #cccccc; padding: 12px">A second border sits inside the first one here.</div></div>
+  <section class="typography" style="border: 1px solid #999999; padding: 12px"><div class="note" style="border: 1px solid #cccccc; padding: 12px">A note inside a bordered typography block.</div></section>`,
   },
   "design-side-stripe.html": {
     rule: "side-stripe:",
@@ -149,28 +185,34 @@ export const DESIGN_DEFECTS: Readonly<Record<string, { readonly block: string; r
   },
   "design-gradient.html": {
     rule: "decoration:",
-    count: 1,
-    block: `  <div class="gradient-card" style="background: linear-gradient(90deg, #3366ff, #ff3366); padding: 16px; color: #ffffff">A card painted with a two-colour gradient.</div>`,
+    count: 3,
+    block: `  <div class="gradient-card" style="background: linear-gradient(90deg, #3366ff, #ff3366); padding: 16px; color: #ffffff">A card painted with a two-colour gradient.</div>
+  <div class="photo-gradient" style="background: linear-gradient(90deg, #3366ff, #ff3366)"><img src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120'%3E%3Crect width='320' height='120' fill='%23888888'/%3E%3C/svg%3E" width="320" height="120" alt="" style="display: block; width: 100%; height: 120px"></div>
+  <div class="lab-gradient" style="background: linear-gradient(90deg, lab(50% 70 60), lab(70% -40 -40)); padding: 16px">A card painted with a lab gradient.</div>`,
   },
   "design-glow.html": {
     rule: "decoration:",
-    count: 1,
-    block: `  <div class="glow" style="padding: 16px; box-shadow: 0 0 14px 2px rgba(51, 102, 255, 0.8)">A card that casts a glow.</div>`,
+    count: 2,
+    block: `  <div class="glow" style="padding: 16px; box-shadow: 0 0 14px 2px rgba(51, 102, 255, 0.8)">A card that casts a glow.</div>
+  <div class="lab-glow" style="padding: 16px; box-shadow: 0 0 14px 2px lab(50% 70 60)">A card that casts a lab glow.</div>`,
   },
   "design-motion.html": {
     rule: "decoration:",
-    count: 3,
+    count: 4,
     block: `  <style>
     @keyframes design-sway { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
     @keyframes design-pulse { from { opacity: 0.4; } to { opacity: 1; } }
+    @keyframes design-marquee { from { transform: translateX(0); } to { transform: translateX(-40px); } }
     .sway { display: inline-block; animation: design-sway 2s linear infinite; }
     .gated-sway { display: inline-block; }
     .live-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #cc0000; animation: design-pulse 1s ease-in-out infinite; }
+    .marquee { display: inline-block; animation: design-marquee 4s linear infinite; }
     @media (prefers-reduced-motion: no-preference) { .gated-sway { animation: design-sway 3s linear infinite; } }
   </style>
   <div class="sway">A chip that sways forever.</div>
   <span class="live-dot" role="status" aria-label="Live"></span>
-  <div class="gated-sway">A chip that sways under normal motion only.</div>`,
+  <div class="gated-sway">A chip that sways under normal motion only.</div>
+  <div class="marquee">Live music every night</div>`,
   },
   "design-heading-spacing.html": {
     rule: "heading-spacing:",

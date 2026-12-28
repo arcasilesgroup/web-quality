@@ -1953,10 +1953,11 @@ describe("the opt-in design pass", () => {
 
   test("endless motion that shows a live state is reported apart from decoration", async () => {
     const messages = (await designFindingsOn("design-motion.html")).map((finding) => finding.message);
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(4);
     expect(messages.filter((message) => message.includes("to show a live state"))).toHaveLength(1);
     expect(messages.filter((message) => message.includes("to show a live state"))[0]).toContain("design-pulse");
     expect(messages.filter((message) => message.includes("design-sway"))).toHaveLength(2);
+    expect(messages.filter((message) => message.includes("design-marquee"))).toHaveLength(1);
   });
 
   test("the pass is skipped when only another pass is selected", async () => {

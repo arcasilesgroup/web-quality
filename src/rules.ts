@@ -188,13 +188,13 @@ function designMessage(row: DesignRow): string {
       }
       break;
     case "heading-spacing":
-      return `heading-spacing: ${row.selector} "${row.text}" sits ${row.above}px from the text above and ${row.below}px from its own text`;
+      return `heading-spacing: ${row.selector} "${row.text}" sits ${row.above}px from the text above and ${row.below}px from its own text (the space above should be at least 1.5 times the space below)`;
     case "control-heights":
       return `control-heights: ${row.selector} holds controls ${row.heights.map((height) => `${height}px`).join(", ")} tall side by side (${row.labels.map((label) => `"${label}"`).join(", ")})`;
     case "selection-weight":
       return `selection-weight: ${row.selector} "${row.text}" changes weight from ${row.resting} to ${row.selected} when selected`;
     case "filled-buttons":
-      return `filled-buttons: ${row.count} filled buttons share one screen (${row.labels.map((label) => `"${label}"`).join(", ")})`;
+      return `filled-buttons: ${row.selector} is one of ${row.count} filled buttons on one screen (${row.labels.map((label) => `"${label}"`).join(", ")})`;
   }
   throw new Error(`unknown design row: ${JSON.stringify(row)}`);
 }
