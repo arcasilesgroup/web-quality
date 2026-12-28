@@ -1681,8 +1681,10 @@ const COLLECT = (settings: CollectSettings): LayoutData => {
         const separator = /[·|•]/.exec(own)?.[0];
         if (separator === undefined) continue;
         // A line built of links has its separators in this element's own text and its words in its
-        // children; a separator inside a child element (a code command) is not between words.
+        // children; a separator inside a child element (a code command) is not between words, and
+        // a comment node is markup the page never shows.
         const tested = [...element.childNodes]
+          .filter((node) => node.nodeType === 3 || node.nodeType === 1)
           .map((node) => (node.nodeType === 3 ? (node.textContent ?? "") : (node.textContent ?? "").replace(/[·|•]/g, " ")))
           .join(" ")
           .replace(/\s+/g, " ")

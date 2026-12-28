@@ -9,7 +9,8 @@
  * code, chart bars, a checkbox face inside its bordered label, a headline colour plate,
  * a gradient hidden behind hover, a parked skip link beside one filled button, a filled
  * button clipped out by an overflow box, a bold logo link beside the menu, a news list
- * whose date ends one item and a bulleted line holding a code command.
+ * whose date ends one item, a bulleted line holding a code command and a bulleted line that
+ * opens with a comment.
  */
 export function designSoundPage(): string {
   return `<!doctype html>
@@ -113,6 +114,7 @@ export function designSoundPage(): string {
   <div class="tools"><kbd>Ctrl</kbd><kbd>K</kbd><span class="keycap">Esc</span></div>
   <pre class="code"><code>const answer = 42;</code></pre>
   <p class="step-line">• Run <code>cat notes | sort</code></p>
+  <p class="commented-line"><!-- $ -->• First item</p>
   <div class="actions"><a class="cta" href="#top">Read the method</a><button class="outline" type="button">Open the notes</button></div>
   <div class="grey-band"><button class="white-btn" type="button">Keep notes</button><button class="white-btn" type="button">Share page</button></div>
   <article>
