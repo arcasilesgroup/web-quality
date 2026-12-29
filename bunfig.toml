@@ -2,3 +2,8 @@
 # A lockfile that resolves the same way twice: every dependency is written at an exact
 # version, so an install is a replay rather than a negotiation.
 exact = true
+
+[test]
+# The package's suite lives in tests/. The starter folder carries its own tests, written for
+# Node and run after its build by its own package, so the package's run must not discover them.
+root = "tests"

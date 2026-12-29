@@ -1,0 +1,14 @@
+---
+import Base from "../layouts/Base.astro";
+import { HOME, PRIVACY_PATH } from "../data/site";
+---
+
+<Base>
+  <h1>{HOME.heading}</h1>
+  <p>{HOME.intro}</p>
+  <h2>What this website collects</h2>
+  <p>
+    Nothing is stored in your browser and this page sets no cookie. The <a href={PRIVACY_PATH}>privacy notice</a> says who
+    receives error reports and page counts, and how long they are kept.
+  </p>
+</Base>
