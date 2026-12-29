@@ -1,3 +1,11 @@
+# 1.3.1
+
+Released 2026-12-29. The link check asks each URL once and overlaps its probes.
+
+## Fixed
+
+- **Same-origin links are probed once per run and in parallel.** The link pass asked every link on every width a page was measured at, one request after another. Answers are now shared across widths and routes in the same run, and up to six probes are in flight at once. Findings are unchanged.
+
 # 1.3.0
 
 An opt-in design pass with nine checks that warn and stop no merge.

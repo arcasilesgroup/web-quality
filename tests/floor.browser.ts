@@ -482,6 +482,72 @@ describe("same-origin links", () => {
       site.stop();
     }
   }, 60_000);
+
+  test("a link shared by several widths of a page is probed once in a run", async () => {
+    const probes: string[] = [];
+    const page = soundPage().replace("</main>", '<p><a href="/about">About</a> <a href="/pricing">Pricing</a></p>\n</main>');
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        probes.push(`${request.method} ${path}`);
+        if (path === "/" || path === "/about" || path === "/pricing") {
+          return new Response(page, { headers: { "content-type": "text/html" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const result = await runFloor({
+        targets: [{ label: "/", url: `http://127.0.0.1:${server.port}/` }],
+        widths: [390, 820],
+        checks: ["links"],
+      });
+      expect(result.findings).toEqual([]);
+      const heads = probes.filter((probe) => probe.startsWith("HEAD "));
+      expect(heads.filter((probe) => probe === "HEAD /about")).toHaveLength(1);
+      expect(heads.filter((probe) => probe === "HEAD /pricing")).toHaveLength(1);
+    } finally {
+      await server.stop(true);
+    }
+  }, 60_000);
+
+  test("same-origin links are probed in parallel rather than one at a time", async () => {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const page = soundPage().replace(
+      "</main>",
+      '<p><a href="/one">One</a> <a href="/two">Two</a> <a href="/three">Three</a> <a href="/four">Four</a></p>\n</main>',
+    );
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (request.method === "HEAD" && path !== "/") {
+          inFlight += 1;
+          mostInFlight = Math.max(mostInFlight, inFlight);
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => {
+              inFlight -= 1;
+              resolve(new Response(null, { status: 200 }));
+            }, 100);
+          });
+        }
+        return new Response(page, { headers: { "content-type": "text/html" } });
+      },
+    });
+    try {
+      const result = await runFloor({
+        targets: [{ label: "/", url: `http://127.0.0.1:${server.port}/` }],
+        widths: [390],
+        checks: ["links"],
+      });
+      expect(result.findings).toEqual([]);
+      expect(mostInFlight).toBeGreaterThan(1);
+    } finally {
+      await server.stop(true);
+    }
+  }, 60_000);
 });
 
 describe("links a hidden wrapper still renders", () => {

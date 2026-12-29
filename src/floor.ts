@@ -51,6 +51,8 @@ interface Settings {
   readonly storageState: string | null;
   /** The design pass's allowed places from web-floor.config; read only when the pass is on. */
   readonly exceptions: readonly DesignException[];
+  /** Link answers already known in this run, so the same URL is asked only once. */
+  readonly linkAnswers: Map<string, number | null>;
 }
 
 /** The exceptions sent to the page: only the check and the place are read there. */
@@ -491,7 +493,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
       findings.push(...tokenFindings(data.colours, settings.tokenColours, where));
     }
     if (settings.checks.has("links")) {
-      findings.push(...linkFindings(data, await resolveLinks(page, data.links, data.url), where));
+      findings.push(...linkFindings(data, await resolveLinks(page, data.links, data.url, settings.linkAnswers), where));
     }
     if (settings.checks.has("vitals")) findings.push(...vitalsFindings(vitals, where));
     if (design !== null) findings.push(...designFindings([...data.design, ...motionRows], where));
@@ -557,6 +559,7 @@ export async function runFloor(options: FloorOptions): Promise<FloorResult> {
         : new Set(options.tokens.map((colour) => colour.toLowerCase())),
     storageState: options.storageState ?? null,
     exceptions: options.exceptions ?? [],
+    linkAnswers: new Map(),
   };
   if (options.targets.length === 0) throw new Error("no page to measure");
   if (options.widths.length === 0) throw new Error("no width to measure at");
