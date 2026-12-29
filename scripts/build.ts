@@ -4,12 +4,15 @@
 //
 // The two browser libraries stay external. They are ordinary npm dependencies and
 // bundling them would ship a second copy of Playwright's protocol for every install.
+// The ai-geo-seo probe stays its own file too: its command-line guard compares the
+// running script with its own module URL, so it must run as the unchanged file it is.
 
-import { rmSync, writeFileSync, chmodSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync, chmodSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const EXTERNAL = ["playwright-core", "axe-core"];
+const EXTERNAL = ["playwright-core", "axe-core", "./src/geo-seo/probe.mjs"];
 const BINARIES = ["cli.js"];
+const PROBE_FILES = ["probe.mjs", "probe.d.mts"];
 
 /** A bundle per entry point: the command a reader runs, and the API a caller imports. */
 async function bundle(): Promise<void> {
@@ -62,8 +65,17 @@ function pointDeclarationsAtJavaScript(): void {
   }
 }
 
+/** The probe ships beside the bundle, unchanged, under the path the bundle imports. */
+function copyProbe(): void {
+  mkdirSync(join("dist", "geo-seo"), { recursive: true });
+  for (const name of PROBE_FILES) {
+    copyFileSync(join("src", "geo-seo", name), join("dist", "geo-seo", name));
+  }
+}
+
 rmSync("dist", { recursive: true, force: true });
 await bundle();
+copyProbe();
 retargetShebang();
 declare();
 pointDeclarationsAtJavaScript();

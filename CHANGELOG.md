@@ -1,3 +1,26 @@
+# 1.4.0
+
+Released 2026-12-29. A ready check says, point by point, whether a website is prepared.
+
+## Added
+
+- **`web-quality ready <address>`.** Checks the 15 points of the website standard and answers
+  `works`, `off`, `missing`, `not-needed` or `not-proven` for each, with the reason. It reads the
+  live site with `GET` requests only, opens no form, changes nothing and needs no browser. Compact
+  rows by default, `--json` for machines; exit `0` ready, `1` a needed point is missing or off, `2`
+  a usage, profile or network error. Refusals use the AXI `error:`, `code:` and `help[]` shape.
+- **The ready profile (`website-ready.json`).** Declares providers, the points a site does not need
+  with their reasons, and dated proofs for what a request cannot see: a made-up error arrived, a
+  visit, logs, the last watch check, accessibility from web-quality, an agent contract test, a
+  green run on main, a restore. A claim without a dated proof is never reported as `works`; the
+  privacy link and text, the sitemap holding every public page, a real 404, the security headers
+  and the live version against `main` are read from the site.
+- **The ai-geo-seo probe's rules are reused, not rewritten.** `probe.mjs` from
+  `arcasilesgroup/ai-engineering` is vendored byte for byte at `src/geo-seo/probe.mjs` (built beside
+  the command as `dist/geo-seo/probe.mjs`), pinned to commit `5827eb53` and sha256 `46ee23d6`; every
+  report names the source, commit and hash, and a test fails if the vendored bytes change.
+- **The cookies point reports not proven** until the cookie-kit part builds its real-browser check.
+
 # 1.3.1
 
 Released 2026-12-29. The audit asks each link once, overlaps its probes and scrolls long pages in fewer steps.

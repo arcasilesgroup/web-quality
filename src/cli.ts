@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // `web-quality`: measure a page, print what was measured, exit non-zero on a defect.
+// `web-quality ready <address>` is its own command, routed in `main` below.
 //
 // Usage errors (a flag that does not exist, a page that will not open) exit 2; a page
 // that breaks a floor exits 1; a page that breaks nothing exits 0. The floors take no
@@ -11,6 +12,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { USAGE, UsageError, parseArgs, renderHelpJson, routesOf, validateArgs } from "./args.ts";
 import { readFloorConfig } from "./config.ts";
+import { runReady } from "./ready-cli.ts";
 import { runFloor } from "./floor.ts";
 import { serveFolder } from "./static-server.ts";
 import { readTokenColours } from "./tokens.ts";
@@ -206,7 +208,9 @@ function compareAnchors(
 }
 
 async function main(): Promise<number> {
-  const cli = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv[0] === "ready") return runReady(argv.slice(1));
+  const cli = parseArgs(argv);
   if (cli.help) {
     process.stdout.write(cli.helpJson ? renderHelpJson(packageVersion()) : `${USAGE}\n`);
     return 0;
