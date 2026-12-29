@@ -4,10 +4,10 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 import type { APIRoute } from "astro";
-import { PRIVACY_PATH, absolute } from "../data/site";
+import { COOKIES, PRIVACY_PATH, absolute } from "../data/site";
 
 const STARTER_UPDATED = "2026-12-29";
-const PUBLIC_PAGES = ["/", `${PRIVACY_PATH}/`];
+const PUBLIC_PAGES = ["/", `${PRIVACY_PATH}/`, `${COOKIES.page}/`];
 
 function contentUpdated(): string {
   try {

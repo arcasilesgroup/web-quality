@@ -1,0 +1,62 @@
+---
+// The cookie banner, rendered only when the profile declares an optional purpose. It
+// carries no brand: the three labels, the same shape for Accept all and Only necessary,
+// a Configure panel with nothing ticked in advance, and a Save button.
+import { COOKIES, LANGUAGE, SITE } from "../data/site";
+import { cookieTexts } from "./text";
+
+const text = cookieTexts(LANGUAGE);
+const purposeNames = COOKIES.purposes.map((purpose) => purpose.name).join(", ");
+const providers = [...new Set(COOKIES.purposes.map((purpose) => purpose.provider).filter((value): value is string => value !== undefined && value !== ""))];
+const thirdParties = providers.length > 0 ? text.thirdParties(providers.join(", ")) : text.noThirdParties;
+---
+
+<section
+  id="cookie-banner"
+  class="cookie-banner"
+  role="dialog"
+  aria-modal="false"
+  aria-labelledby="cookie-banner-title"
+  aria-describedby="cookie-banner-text"
+  data-cookie-banner
+  data-cookie-choice={COOKIES.choice.name}
+  data-cookie-months={String(COOKIES.choice.months)}
+>
+  <div class="cookie-banner-inner">
+    <h2 id="cookie-banner-title">{text.bannerTitle}</h2>
+    <p id="cookie-banner-text">
+      {text.bannerIntro(SITE, purposeNames, thirdParties)}{" "}
+      <a href={COOKIES.page}>{text.cookiesLink}</a>.
+    </p>
+    <div class="cookie-actions">
+      <button
+        type="button"
+        class="cookie-configure"
+        data-cookie-action="configure"
+        aria-expanded="false"
+        aria-controls="cookie-configure-panel"
+      >
+        {text.configure}
+      </button>
+      <button type="button" class="cookie-action" data-cookie-action="necessary">{text.onlyNecessary}</button>
+      <button type="button" class="cookie-action" data-cookie-action="accept">{text.acceptAll}</button>
+    </div>
+    <div id="cookie-configure-panel" class="cookie-panel" data-cookie-panel hidden>
+      <fieldset>
+        <legend>{text.configureLegend}</legend>
+        {COOKIES.purposes.map((purpose) => (
+          <label class="cookie-purpose">
+            <input type="checkbox" name="cookie-purpose" value={purpose.id} data-cookie-purpose />
+            <span>
+              <strong>{purpose.name}</strong>
+              {purpose.description !== undefined && <span> — {purpose.description}</span>}
+              {purpose.provider !== undefined && <span> ({purpose.provider})</span>}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <button type="button" class="cookie-action cookie-save" data-cookie-action="save">{text.save}</button>
+    </div>
+  </div>
+</section>
+<script>import "./banner";</script>

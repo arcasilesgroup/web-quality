@@ -2,6 +2,7 @@
 // which passes. Nothing here touches a browser or a file, so every refusal below is a
 // test in `tests/args.test.ts` rather than a run somebody has to remember to try.
 
+import { COOKIES_DESCRIPTION, COOKIES_OPTIONS, COOKIES_USAGE_LINE } from "./cookies-cli.ts";
 import { READY_DESCRIPTION, READY_OPTIONS, READY_USAGE_LINE } from "./ready-cli.ts";
 import { CHECKS, CHECK_SUMMARY, DEFAULT_CHECKS, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
 import { BINARIES, BINARY, PRODUCT_NAME } from "./version.ts";
@@ -78,10 +79,12 @@ export const USAGE = `${BINARY} — the web quality floor: measured defects, no 
 
   ${MEASURE.usage.padEnd(49)} ${MEASURE.description}
   ${READY_USAGE_LINE.padEnd(49)} ${READY_DESCRIPTION}
+  ${COOKIES_USAGE_LINE.padEnd(49)} ${COOKIES_DESCRIPTION}
   ${BINARY} --dir <folder> [options]              every .html under <folder>
   ${BINARY} --base <url> [--routes / /about …]    served output, one route per page
 
 Run \`web-quality ready --help\` for the ready check's flags, profile and statuses.
+Run \`web-quality cookies --help\` for the cookie check's flags and exit codes.
 
 What the page is measured against: WCAG 2.2 AA for contrast, targets and reflow; axe-core
 for the rules markup can decide; zero cumulative layout shift for the load.
@@ -139,7 +142,20 @@ export function renderHelpJson(version: string): string {
           ...(option.value === undefined ? {} : { value: option.value }),
           description: option.helps.join(" "),
         })),
-        note: "Reads the live site with GET requests only. Exit 0 ready, 1 a needed point is missing or off, 2 usage, profile or network error.",
+        note: "Reads the live site with GET requests only, and opens the page in a real browser for the cookies point when the profile declares cookies. Exit 0 ready, 1 a needed point is missing or off, 2 usage, profile or network error.",
+      },
+      {
+        name: "cookies",
+        usage: COOKIES_USAGE_LINE,
+        description: COOKIES_DESCRIPTION,
+        audience: "human",
+        subcommands: [],
+        flags: COOKIES_OPTIONS.map((option) => ({
+          name: option.flag,
+          ...(option.value === undefined ? {} : { value: option.value }),
+          description: option.helps.join(" "),
+        })),
+        note: "Opens the page in a real browser with no choice, Only necessary and Accept all. Exit 0 every rule holds, 1 a rule is broken, 2 usage, profile or browser error.",
       },
     ],
   };

@@ -1,3 +1,17 @@
+# Unreleased
+
+## Added
+
+- **`web-quality cookies <address>` and the starter's cookie kit.** The starter ships a banner
+  without brand, shown only when `website-ready.json` declares an optional purpose: Accept all and
+  Only necessary in the same shape, Configure with nothing ticked, Cookie settings in the footer,
+  a 12-month choice that asks again for a new purpose, a cookie page generated from the profile
+  and a placeholder that loads a map or video of another company only on a press, in English and
+  Spanish. The check opens the page in a real browser with no choice, Only necessary and Accept
+  all, and fails on undeclared storage or contacts, unequal main buttons, a pre-ticked purpose,
+  early embeds, missing cookie-page entries, a missing footer control, a short choice and keyboard
+  or screen-reader failures. The ready check's cookies point now runs that check.
+
 # 1.4.0
 
 Released 2026-12-29. A ready check says, point by point, whether a website is prepared.

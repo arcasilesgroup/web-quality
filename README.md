@@ -9,7 +9,7 @@ download of its pinned browser on a machine that does not hold it yet. The page 
 whatever it references, third-party scripts and fonts included, as it does in any browser.
 
 It also answers whether a live website is prepared, point by point: `web-quality ready <address>`
-below.
+below, and proves a site's cookie banner and consent in a real browser: `web-quality cookies` below.
 
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
@@ -214,7 +214,8 @@ npx @arcasiles/web-quality ready https://example.com/ --profile website-ready.js
 
 `ready <address>` checks the 15 points of the website standard and says for each whether it works,
 is off, is missing, is not needed or is not proven, and why. It reads the live site with `GET`
-requests only, opens no form, changes nothing and needs no browser. Points 5 and 6 (Google and
+requests only, opens no form, changes nothing and needs no browser except for the cookies point,
+which opens the page in the pinned Chromium when the profile declares its `cookies` section. Points 5 and 6 (Google and
 Bing, AI answers) reuse the rules of ai-geo-seo's probe instead of rewriting them: `probe.mjs` is
 vendored unchanged at `src/geo-seo/probe.mjs` (built beside the command as
 `dist/geo-seo/probe.mjs`), pinned to ai-engineering commit `5827eb53` with sha256 `46ee23d65d78`,
@@ -233,13 +234,15 @@ The profile is a small JSON file in the site's repository, read by `--profile <f
 | `privacy` | the privacy page path, such as `/privacy` |
 | `version` | `{ url, field? }` of the live version file, compared with the commit on `main` |
 | `steps` | `{ file, headings? }` of the written runbook; headings default to Publish, Go back, Repair, Who is told |
+| `cookies` | `{ page, choice, necessary, necessaryHosts, purposes, embeds }`: the cookie page, the choice cookie (12 months), what is kept without a choice, the hosts contacted without a choice, and every optional purpose, its hosts and its storage |
 
 A point the profile only claims, with no dated proof, is never reported as `works`. A point the
 standard lets a site skip is `not-needed` only with its reason written in `notNeeded`. The cookies
-point uses a real browser and belongs to the cookie-kit part; until that exists it reports
-`not-proven`, which stops no merge. A point is `off` when the profile declares it but the live site
-does not show it, or when the live version is behind `main`. Unknown profile keys, an unknown or
-never-skippable point, a bad date and a contradiction are refused (exit 2) by field name.
+point opens the page in a real browser when the profile declares its `cookies` section and runs the
+same check as `web-quality cookies`; a site that needs no banner and declares no embed marks
+`cookies` not-needed with its reason. A point is `off` when the profile declares it but the live
+site does not show it, or when the live version is behind `main`. Unknown profile keys, an unknown
+or never-skippable point, a bad date and a contradiction are refused (exit 2) by field name.
 
 ```console
 $ web-quality ready https://example.com/
@@ -261,11 +264,42 @@ help[3]:
 means ready, `1` a needed point is missing or off, and `2` a usage, profile or network error.
 Refusals print `error:`, `code:` and `help[]` on stdout, or an `error` object with `--json`.
 
+## Check a site's cookie banner
+
+```bash
+npx @arcasiles/web-quality cookies https://example.com/ --profile website-ready.json
+```
+
+`cookies <address>` opens the page in the pinned Chromium three times: with no choice, after
+Only necessary and after Accept all. It records every cookie, local/session/IndexedDB entry and
+outside request and compares them with the profile's `cookies` declaration, and it fails when:
+
+- anything undeclared is stored or contacted in a state that does not allow it;
+- Accept all and Only necessary differ in size, colour or shape, or a label is not the page
+  language's word;
+- a purpose arrives ticked in Configure, or Configure has no Save button;
+- the choice is not a 12-month cookie, or the banner asks again on reload;
+- Cookie settings is not in the footer, or it cannot reopen the banner with the keyboard;
+- a map or video from another company loads before its placeholder is pressed;
+- the cookie page leaves out a declared storage entry, purpose or provider;
+- the banner fails axe's WCAG A/AA rules or cannot be reached and used with the keyboard;
+- the page shows a banner with no optional purpose, or no banner when one is declared.
+
+The profile's `cookies` section names `page`, `choice` (`name`, `months: 12`), `necessary`,
+`necessaryHosts`, `purposes` (`id`, `name`, `hosts`, `storage`) and `embeds` (`id`, `provider`,
+`kind`, `title`, `src`, `hosts`). Every storage entry is `{ name, type, provider, purpose,
+duration }`, with `type` one of `cookie`, `localStorage`, `sessionStorage` or `indexedDB`. The
+starter ships the matching banner, cookie page and outside-content placeholder; see its
+[README](starter/README.md). `--json` prints the findings as JSON. Exit `0` all rules hold, `1` a
+rule is broken, `2` a usage, profile or browser error.
+
 ## Start a new site
 
 `starter/` is the one starting point for a new website, ours or a client's: a small Astro site
-that already answers the 15 points, with a `website-ready.json` profile, a privacy page fed from
-it, tests, a GitHub workflow and `RUNBOOK.md` for publishing, going back and repairing. Copy it
+that already answers the 15 points, with a `website-ready.json` profile, a privacy page and a
+cookie page fed from it, a cookie banner that appears only when the profile declares a purpose,
+a placeholder for maps and videos of other companies, tests, a GitHub workflow and `RUNBOOK.md`
+for publishing, going back and repairing. Copy it
 into the new repository and follow its [README](starter/README.md): a few steps start a site,
 and one section lists what changes for a client. For our own sites the README says how to add
 the Arcasiles brand kit, its privacy notice component included.

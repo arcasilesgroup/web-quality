@@ -3,6 +3,41 @@
 // file are the ones a new site replaces; the starter ships no brand and no private name.
 import profile from "../../website-ready.json";
 
+export interface CookieStorageEntry {
+  readonly name: string;
+  readonly type: string;
+  readonly provider: string;
+  readonly purpose: string;
+  readonly duration: string;
+}
+
+export interface CookiePurposeDeclaration {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly provider?: string;
+  readonly hosts: readonly string[];
+  readonly storage: readonly CookieStorageEntry[];
+}
+
+export interface CookieEmbedDeclaration {
+  readonly id: string;
+  readonly provider: string;
+  readonly kind: "map" | "video";
+  readonly title: string;
+  readonly src: string;
+  readonly hosts: readonly string[];
+}
+
+export interface CookieDeclaration {
+  readonly page: string;
+  readonly choice: { readonly name: string; readonly months: number };
+  readonly necessary: readonly CookieStorageEntry[];
+  readonly necessaryHosts: readonly string[];
+  readonly purposes: readonly CookiePurposeDeclaration[];
+  readonly embeds: readonly CookieEmbedDeclaration[];
+}
+
 export const SITE = profile.site;
 export const OWNER = profile.owner;
 export const PRIVACY_PATH = profile.privacy;
@@ -10,6 +45,14 @@ export const PROVIDERS: {
   readonly errors?: { readonly name: string };
   readonly visits?: { readonly name: string };
 } = profile.providers;
+export const COOKIES: CookieDeclaration = (profile as { cookies?: CookieDeclaration }).cookies ?? {
+  page: "/cookies",
+  choice: { name: "cookie_choice", months: 12 },
+  necessary: [],
+  necessaryHosts: [],
+  purposes: [],
+  embeds: [],
+};
 
 export const SITE_URL = (import.meta.env.SITE as string).replace(/\/+$/, "");
 

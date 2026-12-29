@@ -386,21 +386,57 @@ describe("a profile claim without a dated proof is never works", () => {
   });
 });
 
-describe("the cookie point waits for the cookie-kit part", () => {
-  test("reports not proven, names the real browser and the cookie-kit part, and does not fail", async () => {
+describe("the cookie point reads the profile's cookie declaration", () => {
+  test("without a cookies section and without notNeeded.cookies it is missing, not not-proven", async () => {
     const fixture = await startSite({
       profileEdit: (profile) => {
         delete (profile["notNeeded"] as Record<string, string>)["cookies"];
       },
     });
     const result = await ready(fixture);
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(1);
     const report = reportOf(result);
     const point = statusOf(report, "cookies");
-    expect(point.status).toBe("not-proven");
-    expect(point.why).toContain("real browser");
-    expect(point.why).toContain("cookie-kit");
-    expect(report.summary.notProven).toBe(1);
+    expect(point.status).toBe("missing");
+    expect(point.why).toContain("cookies section");
+    expect(report.summary.notProven).toBe(0);
+  });
+
+  test("a cookies section contradicted by notNeeded.cookies is refused when it declares a purpose", async () => {
+    const fixture = await startSite({
+      profileEdit: (profile) => {
+        profile["cookies"] = {
+          page: "/cookies",
+          purposes: [{ id: "analytics", name: "Analytics", hosts: [], storage: [] }],
+        };
+      },
+    });
+    const result = await ready(fixture);
+    expect(result.code).toBe(2);
+    expect(result.stdout).toContain("notNeeded.cookies contradicts cookies.purposes");
+  });
+
+  test("an unknown cookie key or a 24-month choice is refused by field name", () => {
+    const directory = mkdtempSync(join(tmpdir(), "web-quality-cookie-profile-"));
+    const file = join(directory, "website-ready.json");
+    try {
+      writeFileSync(file, JSON.stringify({ cookies: { page: "/cookies", extra: true } }));
+      expect(() => readProfile(file)).toThrow('cookies has an unknown key "extra"');
+      writeFileSync(file, JSON.stringify({ cookies: { page: "/cookies", choice: { name: "c", months: 24 } } }));
+      expect(() => readProfile(file)).toThrow("12 months");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          cookies: {
+            page: "/cookies",
+            embeds: [{ id: "map", provider: "Maps", kind: "map", title: "Map", src: "https://maps.example/embed" }],
+          },
+        }),
+      );
+      expect(readProfile(file).cookies?.embeds[0]?.hosts).toEqual(["https://maps.example"]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,14 +1,35 @@
 ---
 import Base from "../layouts/Base.astro";
-import { HOME, PRIVACY_PATH } from "../data/site";
+import EmbedPlaceholder from "../components/EmbedPlaceholder.astro";
+import { HOME, COOKIES, LANGUAGE, PRIVACY_PATH } from "../data/site";
+import { cookieTexts } from "../cookies/text";
+
+const text = cookieTexts(LANGUAGE);
+const hasPurposes = COOKIES.purposes.length > 0;
 ---
 
 <Base>
   <h1>{HOME.heading}</h1>
   <p>{HOME.intro}</p>
   <h2>What this website collects</h2>
-  <p>
-    Nothing is stored in your browser and this page sets no cookie. The <a href={PRIVACY_PATH}>privacy notice</a> says who
-    receives error reports and page counts, and how long they are kept.
-  </p>
+  {hasPurposes ? (
+    <p>
+      This website asks before it stores anything optional. The <a href={COOKIES.page}>{text.cookiesLink.toLowerCase()}</a>
+      page lists every cookie and storage entry, the <a href={PRIVACY_PATH}>privacy notice</a> says who receives error
+      reports and page counts, and how long they are kept.
+    </p>
+  ) : (
+    <p>
+      Nothing is stored in your browser and this page sets no cookie. The <a href={PRIVACY_PATH}>privacy notice</a> says
+      who receives error reports and page counts, and how long they are kept.
+    </p>
+  )}
+  {COOKIES.embeds.length > 0 && (
+    <>
+      <h2>{text.embedsHeading}</h2>
+      {COOKIES.embeds.map((embed) => (
+        <EmbedPlaceholder embed={embed} />
+      ))}
+    </>
+  )}
 </Base>

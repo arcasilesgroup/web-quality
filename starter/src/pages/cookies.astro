@@ -1,0 +1,103 @@
+---
+// The cookie notice is built from website-ready.json: every necessary and optional
+// storage entry the profile declares, with its name, who sets it, what for and how long,
+// so the page and the browser check cannot disagree.
+import Base from "../layouts/Base.astro";
+import { COOKIES, LANGUAGE, SITE } from "../data/site";
+import { cookieTexts } from "../cookies/text";
+
+const text = cookieTexts(LANGUAGE);
+const title = `${text.cookieNoticeTitle}: ${SITE}`;
+const description = text.cookieNoticeDescription(SITE);
+const hasPurposes = COOKIES.purposes.length > 0;
+---
+
+<Base title={title} description={description}>
+  <h1>{text.cookieNoticeTitle}</h1>
+  <p>{description}</p>
+  {!hasPurposes && <p>{text.noOptional}</p>}
+  {hasPurposes && <p>{text.changeChoice}</p>}
+
+  <h2>{text.necessaryHeading}</h2>
+  {COOKIES.necessary.length === 0 ? (
+    <p>{text.noStorage}</p>
+  ) : (
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{text.tableName}</th>
+            <th scope="col">{text.tableProvider}</th>
+            <th scope="col">{text.tablePurpose}</th>
+            <th scope="col">{text.tableDuration}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {COOKIES.necessary.map((entry) => (
+            <tr>
+              <td>{entry.name}</td>
+              <td>{entry.provider}</td>
+              <td>{entry.purpose}</td>
+              <td>{entry.duration}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+
+  {hasPurposes && (
+    <>
+      <h2>{text.purposesHeading}</h2>
+      {COOKIES.purposes.map((purpose) => (
+        <section>
+          <h3>{purpose.name}</h3>
+          {purpose.description !== undefined && <p>{purpose.description}</p>}
+          {purpose.provider !== undefined && <p>{purpose.provider}</p>}
+          {purpose.storage.length > 0 ? (
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{text.tableName}</th>
+                    <th scope="col">{text.tableProvider}</th>
+                    <th scope="col">{text.tablePurpose}</th>
+                    <th scope="col">{text.tableDuration}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {purpose.storage.map((entry) => (
+                    <tr>
+                      <td>{entry.name}</td>
+                      <td>{entry.provider}</td>
+                      <td>{entry.purpose}</td>
+                      <td>{entry.duration}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p>{text.noStorage}</p>
+          )}
+        </section>
+      ))}
+      <p>
+        <button type="button" class="cookie-settings" data-cookie-settings>{text.manageSettings}</button>
+      </p>
+    </>
+  )}
+
+  {COOKIES.embeds.length > 0 && (
+    <>
+      <h2>{text.embedsHeading}</h2>
+      <ul>
+        {COOKIES.embeds.map((embed) => (
+          <li>
+            <strong>{embed.title}</strong> — {text.embedNotice(embed.provider)}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+</Base>

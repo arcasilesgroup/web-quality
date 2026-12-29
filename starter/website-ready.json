@@ -6,6 +6,14 @@
     "watched": { "name": "Sentry uptime" },
     "visits": { "name": "PostHog", "region": "eu" }
   },
+  "cookies": {
+    "page": "/cookies",
+    "choice": { "name": "cookie_choice", "months": 12 },
+    "necessary": [],
+    "necessaryHosts": ["https://eu.i.posthog.com", "https://*.ingest.de.sentry.io"],
+    "purposes": [],
+    "embeds": []
+  },
   "notNeeded": {
     "logs": "no server runs: the site is built as static files",
     "agents": "the site only has pages",

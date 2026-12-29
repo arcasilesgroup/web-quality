@@ -12,6 +12,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { USAGE, UsageError, parseArgs, renderHelpJson, routesOf, validateArgs } from "./args.ts";
 import { readFloorConfig } from "./config.ts";
+import { runCookies } from "./cookies-cli.ts";
 import { runReady } from "./ready-cli.ts";
 import { runFloor } from "./floor.ts";
 import { serveFolder } from "./static-server.ts";
@@ -210,6 +211,7 @@ function compareAnchors(
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (argv[0] === "ready") return runReady(argv.slice(1));
+  if (argv[0] === "cookies") return runCookies(argv.slice(1));
   const cli = parseArgs(argv);
   if (cli.help) {
     process.stdout.write(cli.helpJson ? renderHelpJson(packageVersion()) : `${USAGE}\n`);
