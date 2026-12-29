@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -35,23 +35,22 @@ let profile: ReadyProfile;
 let browser: Browser;
 let createSiteServer: CreateSiteServer;
 
+function run(command: string, args: readonly string[], cwd: string, env: Record<string, string> = {}): void {
+  const result = spawnSync(command, [...args], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+  if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${result.stdout}\n${result.stderr}`);
+}
+
 function buildStarter(cwd: string, outDir: string): void {
-  const astroDir = join(STARTER, "node_modules", "astro");
+  const astroDir = join(cwd, "node_modules", "astro");
   const manifest = JSON.parse(readFileSync(join(astroDir, "package.json"), "utf8")) as { bin: { astro: string } };
   const bin = resolve(astroDir, manifest.bin.astro);
-  const result = spawnSync(process.execPath, [bin, "build", "--outDir", outDir], {
-    cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      SITE_URL: "https://site.test",
-      PUBLIC_SENTRY_DSN: "",
-      PUBLIC_POSTHOG_KEY: "",
-      GITHUB_SHA: "",
-      CF_PAGES_COMMIT_SHA: "",
-    },
+  run(process.execPath, [bin, "build", "--outDir", outDir], cwd, {
+    SITE_URL: "https://site.test",
+    PUBLIC_SENTRY_DSN: "",
+    PUBLIC_POSTHOG_KEY: "",
+    GITHUB_SHA: "",
+    CF_PAGES_COMMIT_SHA: "",
   });
-  if (result.status !== 0) throw new Error(`starter build failed:\n${result.stdout}\n${result.stderr}`);
 }
 
 function copyTree(from: string, to: string): void {
@@ -93,7 +92,7 @@ beforeAll(async () => {
   const repo = join(workspace, "site");
   siteRepo = repo;
   copyTree(STARTER, repo);
-  symlinkSync(join(STARTER, "node_modules"), join(repo, "node_modules"), "dir");
+  run(process.execPath, ["install", "--frozen-lockfile"], repo);
 
   const profilePath = join(repo, "website-ready.json");
   const profileJson = JSON.parse(readFileSync(profilePath, "utf8")) as Record<string, unknown>;
@@ -141,11 +140,8 @@ beforeAll(async () => {
 afterAll(async () => {
   if (browser !== undefined) await browser.close();
   if (workspace !== undefined) {
-    try {
-      unlinkSync(join(workspace, "site", "node_modules"));
-    } catch {
-      // The link was already removed or never made.
-    }
+    const modules = join(workspace, "site", "node_modules");
+    if (existsSync(modules)) rmSync(modules, { recursive: true, force: true });
     rmSync(workspace, { recursive: true, force: true });
   }
 }, 120_000);
