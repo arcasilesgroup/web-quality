@@ -1,7 +1,15 @@
-# Unreleased
+# 1.5.0
+
+Released 2026-12-29. The cookie banner kit and its real-browser check, and the starter every new website starts from.
 
 ## Added
 
+- **The website starter (`starter/`).** A new website, ours or a client's, starts from
+  `starter/`: a small Astro site that answers the 15 points of the website standard, with no
+  brand and no private name. Monitoring is built and switched off, the ready profile feeds the
+  privacy page, `llms.txt` and the ready check so the text and the verdict cannot disagree, and
+  its README says how to start a site, what to change for a client and how our own sites add the
+  Arcasiles brand kit.
 - **`web-quality cookies <address>` and the starter's cookie kit.** The starter ships a banner
   without brand, shown only when `website-ready.json` declares an optional purpose: Accept all and
   Only necessary in the same shape, Configure with nothing ticked, Cookie settings in the footer,
@@ -11,6 +19,13 @@
   all, and fails on undeclared storage or contacts, unequal main buttons, a pre-ticked purpose,
   early embeds, missing cookie-page entries, a missing footer control, a short choice and keyboard
   or screen-reader failures. The ready check's cookies point now runs that check.
+
+## Fixed
+
+- **Every version gets its GitHub release.** The release workflow published to npm and stopped,
+  so a version had a tag and a package but no GitHub release unless somebody made one by hand.
+  A separate job now creates it once npm has the version, with that version's section of
+  `CHANGELOG.md` as its notes; running it again never asks npm to publish twice.
 
 # 1.4.0
 
