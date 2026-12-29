@@ -1,10 +1,11 @@
 # 1.3.1
 
-Released 2026-12-29. The link check asks each URL once and overlaps its probes.
+Released 2026-12-29. The audit asks each link once, overlaps its probes and scrolls long pages in fewer steps.
 
 ## Fixed
 
 - **Same-origin links are probed once per run and in parallel.** The link pass asked every link on every width a page was measured at, one request after another. Answers are now shared across widths and routes in the same run, and up to six probes are in flight at once. Findings are unchanged.
+- **The walk scrolls long pages in fewer, still overlapping steps.** The scroll walk moved 400 px per step; it now moves 80% of the scrollport, so a reveal observer still sees every part of the page while a long page takes fewer frames. Findings are unchanged.
 
 # 1.3.0
 

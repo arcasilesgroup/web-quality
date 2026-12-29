@@ -308,7 +308,9 @@ async function walk(page: Page): Promise<void> {
     instant(document.body);
     const scroller = (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller ?? null;
     instant(scroller);
-    const step = 400;
+    // Each step leaves 20% of the scrollport overlapping the previous one, so a reveal
+    // observer still sees every part of the page while a long page takes fewer frames.
+    const step = Math.max(50, Math.floor((scroller ? scroller.clientHeight : window.innerHeight) * 0.8));
     for (let y = 0; y < document.body.scrollHeight; y += step) {
       window.scrollTo(0, y);
       await new Promise((resolve) => setTimeout(resolve, 20));
