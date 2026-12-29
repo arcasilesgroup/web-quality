@@ -1,0 +1,57 @@
+---
+// The privacy notice is fed from website-ready.json: the site name, its owner and each
+// provider come from the same profile the ready check reads, so the text and the check
+// cannot disagree. Retention follows the monitoring standard: 30 days in Sentry, 12
+// months in PostHog.
+import Base from "../layouts/Base.astro";
+import { OWNER, PRIVACY_CONTACT, PROVIDERS, SITE } from "../data/site";
+
+const title = `Privacy notice: ${SITE}`;
+const description = `What ${SITE} collects, who receives it and how long it is kept.`;
+const errors = PROVIDERS.errors;
+const visits = PROVIDERS.visits;
+const collectsNothing = errors === undefined && visits === undefined;
+---
+
+<Base title={title} description={description}>
+  <h1>Privacy notice</h1>
+  <p>
+    {SITE} is a website owned by {OWNER}. This notice says what the website collects, why, who receives it and how long
+    it is kept.
+  </p>
+
+  <h2>What this website collects</h2>
+  <p>This website sets no cookies and stores nothing in your browser.</p>
+  {errors !== undefined && (
+    <p>
+      When a page fails, the error is sent to {errors.name} in the European Union so that we can fix it. An error report
+      includes the page address, the browser and your IP address, with passwords, sign-in tokens, cookies and form
+      contents removed. One visit in ten also records how fast the page loaded.
+    </p>
+  )}
+  {visits !== undefined && (
+    <p>
+      Page views are counted by {visits.name} in the European Union without cookies: only the page address, the
+      referring page and the device type are counted, nothing is stored in your browser, and no profile of you is made.
+    </p>
+  )}
+  {collectsNothing && <p>No data leaves your browser to us: this website collects nothing.</p>}
+
+  <h2>How long data is kept</h2>
+  {collectsNothing ? (
+    <p>Nothing is kept, so there is no retention period (0 days).</p>
+  ) : (
+    <p>
+      {errors !== undefined && visits !== undefined
+        ? "Error reports are kept for 30 days and page counts for 12 months."
+        : errors !== undefined
+          ? "Error reports are kept for 30 days."
+          : "Page counts are kept for 12 months."}
+    </p>
+  )}
+
+  <h2>Contact</h2>
+  <p>
+    Write to {OWNER} at <a href={`mailto:${PRIVACY_CONTACT}`}>{PRIVACY_CONTACT}</a> about this notice or your data.
+  </p>
+</Base>

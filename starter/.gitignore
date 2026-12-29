@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.astro/
+.DS_Store
+# Local secrets or provider settings never travel with the site.
+.env
+.env.*
+

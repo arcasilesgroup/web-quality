@@ -1,0 +1,32 @@
+name: check
+# The gate before a change is published: the tests and the build every pull request and
+# every push to main runs. Bun comes from npm and Astro runs on it; Node is for the tests.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install bun
+        run: |
+          set -euo pipefail
+          npm install -g bun@1.4.5
+          bun --version
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run test

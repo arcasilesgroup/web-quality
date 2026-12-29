@@ -1,0 +1,21 @@
+{
+  "name": "site-starter",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "A small Astro site that starts ready: errors, speed and cookieless visits switched off, security headers, robots.txt, sitemap, llms.txt, structured data, a real 404, a version file, security.txt, a privacy page and a ready profile.",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "node scripts/serve.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "@sentry/browser": "11.29.0",
+    "astro": "7.4.7",
+    "posthog-js": "1.467.14"
+  }
+}

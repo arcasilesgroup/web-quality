@@ -261,6 +261,15 @@ help[3]:
 means ready, `1` a needed point is missing or off, and `2` a usage, profile or network error.
 Refusals print `error:`, `code:` and `help[]` on stdout, or an `error` object with `--json`.
 
+## Start a new site
+
+`starter/` is the one starting point for a new website, ours or a client's: a small Astro site
+that already answers the 15 points, with a `website-ready.json` profile, a privacy page fed from
+it, tests, a GitHub workflow and `RUNBOOK.md` for publishing, going back and repairing. Copy it
+into the new repository and follow its [README](starter/README.md): a few steps start a site,
+and one section lists what changes for a client. For our own sites the README says how to add
+the Arcasiles brand kit, its privacy notice component included.
+
 ## In CI
 
 ```yaml

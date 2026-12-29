@@ -1,0 +1,19 @@
+{
+  "site": "Example Site",
+  "owner": "Example Owner",
+  "providers": {
+    "errors": { "name": "Sentry", "region": "eu" },
+    "watched": { "name": "Sentry uptime" },
+    "visits": { "name": "PostHog", "region": "eu" }
+  },
+  "notNeeded": {
+    "logs": "no server runs: the site is built as static files",
+    "agents": "the site only has pages",
+    "cookies": "keeps nothing optional: no cookies and no browser storage, and the page counts are cookieless",
+    "backup": "the site keeps no data of its own: every page is rebuilt from its repository"
+  },
+  "proofs": {},
+  "privacy": "/privacy",
+  "version": { "url": "/version.json", "field": "commit" },
+  "steps": { "file": "RUNBOOK.md" }
+}

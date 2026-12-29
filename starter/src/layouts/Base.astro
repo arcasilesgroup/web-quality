@@ -1,0 +1,69 @@
+---
+import "../styles/global.css";
+import pkg from "../../package.json";
+import { HOME, LANGUAGE, OWNER, PRIVACY_PATH, SITE, absolute } from "../data/site";
+import { serializeJsonLd, structuredDataFor } from "../discovery/structured-data";
+import { hasMonitoringConfig, resolveMonitoringConfig } from "../monitoring/config";
+
+interface Props {
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+  structuredData?: boolean;
+}
+
+const {
+  title = HOME.title,
+  description = HOME.description,
+  noindex = false,
+  structuredData = true,
+} = Astro.props;
+
+const path = Astro.url.pathname;
+const canonical = absolute(path);
+const shareImage = absolute("/og-card.png");
+const monitoring = resolveMonitoringConfig(import.meta.env, {
+  environment: import.meta.env.PROD ? "production" : "development",
+  release: `${pkg.name}@${pkg.version}`,
+});
+const jsonLd = structuredData ? serializeJsonLd(structuredDataFor({ path, title, description })) : null;
+---
+
+<!doctype html>
+<html lang={LANGUAGE}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SITE} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={shareImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    {monitoring.sentry !== undefined && <meta name="monitoring-errors" content="Sentry (EU)" />}
+    {monitoring.posthog !== undefined && <meta name="monitoring-visits" content="PostHog (EU), cookieless" />}
+    {jsonLd !== null && <script type="application/ld+json" set:html={jsonLd} />}
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="site-name" href="/">{SITE}</a>
+    </header>
+    <main>
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <nav aria-label="Footer">
+        <a href="/">Home</a>
+        <a href={PRIVACY_PATH}>Privacy</a>
+      </nav>
+      <p>{OWNER}</p>
+    </footer>
+    {hasMonitoringConfig(import.meta.env) && <script>import "../monitoring/start";</script>}
+  </body>
+</html>

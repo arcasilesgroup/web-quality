@@ -1,0 +1,11 @@
+---
+// Built into dist/404.html. Cloudflare Pages answers any unknown address with this file
+// and a 404 status, so search engines and visitors never read a false home page.
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Page not found" description="That address does not exist on this website." noindex structuredData={false}>
+  <h1>Page not found</h1>
+  <p>That address does not exist. The link may be broken, or the page may have moved.</p>
+  <p>Go to the <a href="/">home page</a>.</p>
+</Base>
