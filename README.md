@@ -8,6 +8,9 @@ per same-origin page link at each width (a GET when the server answers 405), and
 download of its pinned browser on a machine that does not hold it yet. The page itself loads
 whatever it references, third-party scripts and fonts included, as it does in any browser.
 
+It also answers whether a live website is prepared, point by point: `web-quality ready <address>`
+below.
+
 ```bash
 npx @arcasiles/web-quality measure https://www.w3.org/WAI/
 ```
@@ -122,9 +125,10 @@ comparison in silence.
 | `--help` | the full usage page; with `--json` and no path, the command tree as JSON |
 
 `web-quality --help --json` prints one JSON document for a program: `product`, `binaries`, `version`,
-the `flags`, and one entry per command in `commands`, with its `name`, `usage`, `description`,
-`audience`, `subcommands`, `flags` and `note`. A flag is its `name`, its `description` and, when it
-takes one, the `value` it expects. The tree and the usage page are read from the same table.
+the measure command's `flags`, and one entry per command in `commands`, with its `name`, `usage`,
+`description`, `audience`, `subcommands`, `flags` and `note`. A flag is its `name`, its `description`
+and, when it takes one, the `value` it expects. The tree and the usage page are read from the same
+table.
 
 ## A project can declare what it measures
 
@@ -201,6 +205,61 @@ A project allows a design finding only in its `web-floor.config.*`, naming the c
 CSS selector) and a reason. An entry with no reason, an unknown check, or a floor check name is
 refused (exit 2): the floors take no exception. An exception silences only its own check, and only
 for elements inside its selector.
+
+## Check whether a site is ready
+
+```bash
+npx @arcasiles/web-quality ready https://example.com/ --profile website-ready.json --repo .
+```
+
+`ready <address>` checks the 15 points of the website standard and says for each whether it works,
+is off, is missing, is not needed or is not proven, and why. It reads the live site with `GET`
+requests only, opens no form, changes nothing and needs no browser. Points 5 and 6 (Google and
+Bing, AI answers) reuse the rules of ai-geo-seo's probe instead of rewriting them: `probe.mjs` is
+vendored unchanged at `src/geo-seo/probe.mjs` (built beside the command as
+`dist/geo-seo/probe.mjs`), pinned to ai-engineering commit `5827eb53` with sha256 `46ee23d65d78`,
+and every report names the source, commit and hash. A test fails if the vendored bytes change, so
+both tools keep the same rules.
+
+The profile is a small JSON file in the site's repository, read by `--profile <file>` or from
+`website-ready.json` inside `--repo <folder>` (default `.`, checked out on `main`):
+
+| Key | What it declares |
+|---|---|
+| `site`, `owner` | the names the privacy text must mention |
+| `providers` | `errors`, `logs`, `watched`, `visits`: a name or `{ name, region, marker }`; the home page must declare the provider's name (or `marker`) for errors and visits |
+| `notNeeded` | a point id mapped to the reason the site does not need it; only points the standard allows can be marked not needed |
+| `proofs` | a real `YYYY-MM-DD` date for what a request cannot see: `errors`, `logs`, `watched`, `visits`, `accessibility`, `agents`, `checks`, `restore` |
+| `privacy` | the privacy page path, such as `/privacy` |
+| `version` | `{ url, field? }` of the live version file, compared with the commit on `main` |
+| `steps` | `{ file, headings? }` of the written runbook; headings default to Publish, Go back, Repair, Who is told |
+
+A point the profile only claims, with no dated proof, is never reported as `works`. A point the
+standard lets a site skip is `not-needed` only with its reason written in `notNeeded`. The cookies
+point uses a real browser and belongs to the cookie-kit part; until that exists it reports
+`not-proven`, which stops no merge. A point is `off` when the profile declares it but the live site
+does not show it, or when the live version is behind `main`. Unknown profile keys, an unknown or
+never-skippable point, a bad date and a contradiction are refused (exit 2) by field name.
+
+```console
+$ web-quality ready https://example.com/
+target: https://example.com/
+ready: true
+readiness: 10/15 points work, 5 not needed, 0 off, 0 missing, 0 not proven
+points[15]{id,status,why}:
+  errors,works,Sentry on the page; a made-up error arrived on 2026-12-29
+  …
+rules: same as the ai-geo-seo probe: unchanged copy of skills/ai-geo-seo/scripts/probe.mjs at commit 5827eb53, sha256 46ee23d65d78515d24eb8c532ca6cacae2d5fb2a0ca6fd037645d40308d3a264
+help[3]:
+  Run `web-quality ready https://example.com/ --json` for the report as JSON
+  Fix every point that is missing or off, then run the check again
+  Run `web-quality ready --help` for flags, the profile shape and exit codes
+```
+
+`--json` prints the report as JSON (`schema`, `target`, `ready`, `summary`, `points` and `rules`);
+`--quiet` prints only the summary and the points that are not `works` or `not-needed`. Exit `0`
+means ready, `1` a needed point is missing or off, and `2` a usage, profile or network error.
+Refusals print `error:`, `code:` and `help[]` on stdout, or an `error` object with `--json`.
 
 ## In CI
 

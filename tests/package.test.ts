@@ -38,6 +38,11 @@ describe("what the tarball carries", () => {
     expect(paths).toContain("LICENSE");
     expect(manifest.license).toBe("Apache-2.0");
   });
+
+  test("the ready check ships the ai-geo-seo probe unchanged beside its bundle", () => {
+    expect(paths).toContain("dist/geo-seo/probe.mjs");
+    expect(paths).toContain("dist/geo-seo/probe.d.mts");
+  });
 });
 
 describe("what the manifest promises", () => {

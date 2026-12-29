@@ -76,8 +76,9 @@ describe.each(installed.map(([name]) => name))("%s", (name) => {
     expect(printed.binaries).toEqual(["web-quality", "web-floor"]);
     expect(printed.version).toBe(manifest.version);
     expect(printed.flags.map((flag) => flag.name)).toEqual(ALL_FLAGS);
-    expect(printed.commands.map((command) => command.name)).toEqual(["measure"]);
+    expect(printed.commands.map((command) => command.name)).toEqual(["measure", "ready"]);
     expect(printed.commands[0]).toMatchObject({ usage: "web-quality measure <url> [options]", audience: "human", subcommands: [] });
+    expect(printed.commands[1]).toMatchObject({ usage: "web-quality ready <address> [options]", audience: "human", subcommands: [] });
     expect(tree(name, "--json", "--help")).toEqual(printed);
   });
 

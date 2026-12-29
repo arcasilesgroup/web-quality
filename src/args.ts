@@ -2,6 +2,7 @@
 // which passes. Nothing here touches a browser or a file, so every refusal below is a
 // test in `tests/args.test.ts` rather than a run somebody has to remember to try.
 
+import { READY_DESCRIPTION, READY_OPTIONS, READY_USAGE_LINE } from "./ready-cli.ts";
 import { CHECKS, CHECK_SUMMARY, DEFAULT_CHECKS, DEFAULT_WIDTHS, type CheckName, type FloorTarget } from "./types.ts";
 import { BINARIES, BINARY, PRODUCT_NAME } from "./version.ts";
 
@@ -76,8 +77,11 @@ function optionLine({ flag, value, helps }: Option): string {
 export const USAGE = `${BINARY} — the web quality floor: measured defects, no opinions
 
   ${MEASURE.usage.padEnd(49)} ${MEASURE.description}
+  ${READY_USAGE_LINE.padEnd(49)} ${READY_DESCRIPTION}
   ${BINARY} --dir <folder> [options]              every .html under <folder>
   ${BINARY} --base <url> [--routes / /about …]    served output, one route per page
+
+Run \`web-quality ready --help\` for the ready check's flags, profile and statuses.
 
 What the page is measured against: WCAG 2.2 AA for contrast, targets and reflow; axe-core
 for the rules markup can decide; zero cumulative layout shift for the load.
@@ -123,6 +127,19 @@ export function renderHelpJson(version: string): string {
         subcommands: [],
         flags: OPTIONS.filter((option) => option.measure).map(describe),
         note: "The same run as --base <url> --routes <url>. With no command, --dir or --base names what is measured.",
+      },
+      {
+        name: "ready",
+        usage: READY_USAGE_LINE,
+        description: READY_DESCRIPTION,
+        audience: "human",
+        subcommands: [],
+        flags: READY_OPTIONS.map((option) => ({
+          name: option.flag,
+          ...(option.value === undefined ? {} : { value: option.value }),
+          description: option.helps.join(" "),
+        })),
+        note: "Reads the live site with GET requests only. Exit 0 ready, 1 a needed point is missing or off, 2 usage, profile or network error.",
       },
     ],
   };

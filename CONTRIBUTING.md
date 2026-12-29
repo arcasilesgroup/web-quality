@@ -38,6 +38,7 @@ page and a defect page — and CI runs it on 22.18.0, so a change Node cannot ru
 | You are changing | Start at |
 |---|---|
 | what the command line accepts | `src/args.ts`, and `tests/args.test.ts` |
+| the ready check and its profile | `src/ready.ts`, `src/ready-profile.ts`, `src/ready-cli.ts`, `tests/ready.test.ts` |
 | what a page is measured for | `src/collect.ts` (the collection), `src/rules.ts` (the wording and the standard) |
 | contrast, specifically | `src/contrast.ts` with `src/colour.ts`, `src/png.ts` behind them |
 | the accessibility pass | `src/axe.ts` — the rules and tags are named there, not here |
