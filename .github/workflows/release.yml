@@ -155,6 +155,13 @@ jobs:
             echo "$GITHUB_REF_NAME already has its GitHub release; it is left as it is."
             exit 0
           fi
+          # A re-run can come long after the push, and a release shows whatever its tag names now.
+          # The full refs/tags/ path: GitHub finds no commit for an annotated tag under tags/.
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME now names $tagged, not the $GITHUB_SHA that npm published — a release shows the source it shipped, or nothing."
+            exit 1
+          fi
           notes="$RUNNER_TEMP/release-notes.md"
           awk -v heading="# ${GITHUB_REF_NAME#v}" '/^# [0-9]/ { inside = ($0 == heading); next } inside' CHANGELOG.md > "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes"

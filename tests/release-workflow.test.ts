@@ -190,19 +190,36 @@ describe("the GitHub release that follows npm", () => {
   const changelog = readFileSync(resolve(import.meta.dir, "..", "CHANGELOG.md"), "utf8");
   const creating = (release.jobs["github-release"]?.steps ?? []).find((step) => invokes(step, "gh release create"));
 
+  // The commits the tags v1.0.2 and v1.1.0 name in this repository.
+  const published = "6463b1617762642791a5c6edc07dcfe5a4de45b0";
+  const another = "9c749374659ec5235e8f18cf60c3e29aeda783d4";
+
   /** Runs the step on the real changelog, with a `gh` that records what it was asked to create. */
-  function releasing(tag: string, already: "released" | "unreleased"): { status: number | null; created: string[]; notes: string } {
+  function releasing(tag: string, already: "released" | "unreleased", tagged = published): { status: number | null; created: string[]; notes: string } {
     const scratch = mkdtempSync(join(tmpdir(), "web-quality-release-"));
     const asked = join(scratch, "created.txt");
     try {
       writeFileSync(
         join(scratch, "gh"),
-        `#!/bin/sh\nif [ "$2" = view ]; then exit ${already === "released" ? 0 : 1}; fi\nprintf '%s\\n' "$@" > "${asked}"\n`,
+        [
+          "#!/bin/sh",
+          `if [ "$2" = view ]; then exit ${already === "released" ? 0 : 1}; fi`,
+          `if [ "$2" = "repos/arcasilesgroup/web-quality/commits/refs/tags/${tag}" ]; then echo ${tagged}; exit 0; fi`,
+          '[ "$1" = release ] || exit 1',
+          `printf '%s\\n' "$@" > "${asked}"`,
+        ].join("\n"),
         { mode: 0o755 },
       );
       const { status } = spawnSync("bash", ["-c", creating?.run ?? "exit 99"], {
         cwd: resolve(import.meta.dir, ".."),
-        env: { ...process.env, PATH: `${scratch}:${process.env["PATH"]}`, RUNNER_TEMP: scratch, GITHUB_REF_NAME: tag },
+        env: {
+          ...process.env,
+          PATH: `${scratch}:${process.env["PATH"]}`,
+          RUNNER_TEMP: scratch,
+          GITHUB_REPOSITORY: "arcasilesgroup/web-quality",
+          GITHUB_REF_NAME: tag,
+          GITHUB_SHA: published,
+        },
       });
       const created = existsSync(asked) ? readFileSync(asked, "utf8").trimEnd().split("\n") : [];
       const notesAt = created.indexOf("--notes-file") + 1;
@@ -229,6 +246,12 @@ describe("the GitHub release that follows npm", () => {
   test("a version that already has its release is left alone, and the run passes", () => {
     const { status, created } = releasing("v1.0.2", "released");
     expect(status).toBe(0);
+    expect(created).toEqual([]);
+  });
+
+  test("a tag that moved after npm published stops the run before a release exists", () => {
+    const { status, created } = releasing("v1.0.2", "unreleased", another);
+    expect(status).toBe(1);
     expect(created).toEqual([]);
   });
 
