@@ -9,13 +9,24 @@ import type { Page } from "playwright-core";
 import type { LinkRow } from "./collect.ts";
 import { isPageLink, withoutFragment } from "./rules.ts";
 
-/** The answer for every same-origin page link on one page, keyed by URL without fragment. */
-export async function resolveLinks(page: Page, links: readonly LinkRow[], pageUrl: string): Promise<Map<string, number | null>> {
+/** How many link probes one page keeps in flight: enough to overlap round trips, few enough to be polite. */
+const PROBE_CONCURRENCY = 6;
+
+/** The answer for every same-origin page link, keyed by URL without fragment. Answers already
+ *  remembered from another page or width in this run are reused instead of probed again. */
+export async function resolveLinks(
+  page: Page,
+  links: readonly LinkRow[],
+  pageUrl: string,
+  remembered?: Map<string, number | null>,
+): Promise<Map<string, number | null>> {
   const here = new URL(pageUrl);
   const answers = new Map<string, number | null>();
   const browser = page.context().browser();
   const probe = browser === null ? null : await browser.newContext();
   try {
+    const pending: string[] = [];
+    const seen = new Set<string>();
     for (const link of links) {
       let target: URL;
       try {
@@ -25,25 +36,48 @@ export async function resolveLinks(page: Page, links: readonly LinkRow[], pageUr
       }
       if (!isPageLink(target) || target.origin !== here.origin) continue;
       const key = withoutFragment(link.url);
-      if (answers.has(key)) continue;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (remembered?.has(key) === true) {
+        answers.set(key, remembered.get(key) ?? null);
+        continue;
+      }
       if (target.protocol === "file:") {
-        answers.set(key, existsSync(fileURLToPath(target)) ? 200 : 404);
+        const status = existsSync(fileURLToPath(target)) ? 200 : 404;
+        answers.set(key, status);
+        remembered?.set(key, status);
         continue;
       }
       if (probe === null) {
         answers.set(key, null);
         continue;
       }
-      try {
-        const head = await probe.request.fetch(key, { method: "HEAD", maxRedirects: 0, failOnStatusCode: false });
-        const status =
-          head.status() === 405
-            ? (await probe.request.fetch(key, { method: "GET", maxRedirects: 0, failOnStatusCode: false })).status()
-            : head.status();
-        answers.set(key, status);
-      } catch {
-        answers.set(key, null);
-      }
+      pending.push(key);
+    }
+    if (probe !== null && pending.length > 0) {
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < pending.length) {
+          const key = pending[next];
+          next += 1;
+          if (key === undefined) break;
+          let status: number | null;
+          try {
+            const head = await probe.request.fetch(key, { method: "HEAD", maxRedirects: 0, failOnStatusCode: false });
+            status =
+              head.status() === 405
+                ? (await probe.request.fetch(key, { method: "GET", maxRedirects: 0, failOnStatusCode: false })).status()
+                : head.status();
+          } catch {
+            status = null;
+          }
+          answers.set(key, status);
+          // A failed probe is not remembered, so a later page retries a URL whose first
+          // attempt hit a network error.
+          if (status !== null) remembered?.set(key, status);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, pending.length) }, () => worker()));
     }
   } finally {
     await probe?.close();

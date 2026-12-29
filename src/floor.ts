@@ -51,6 +51,8 @@ interface Settings {
   readonly storageState: string | null;
   /** The design pass's allowed places from web-floor.config; read only when the pass is on. */
   readonly exceptions: readonly DesignException[];
+  /** Link answers already known in this run, so the same URL is asked only once. */
+  readonly linkAnswers: Map<string, number | null>;
 }
 
 /** The exceptions sent to the page: only the check and the place are read there. */
@@ -306,7 +308,9 @@ async function walk(page: Page): Promise<void> {
     instant(document.body);
     const scroller = (window as unknown as { __webFloorScroller?: Element | null }).__webFloorScroller ?? null;
     instant(scroller);
-    const step = 400;
+    // Each step leaves 20% of the scrollport overlapping the previous one, so a reveal
+    // observer still sees every part of the page while a long page takes fewer frames.
+    const step = Math.max(50, Math.floor((scroller ? scroller.clientHeight : window.innerHeight) * 0.8));
     for (let y = 0; y < document.body.scrollHeight; y += step) {
       window.scrollTo(0, y);
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -491,7 +495,7 @@ async function measurePage(browser: Browser, target: FloorTarget, width: number,
       findings.push(...tokenFindings(data.colours, settings.tokenColours, where));
     }
     if (settings.checks.has("links")) {
-      findings.push(...linkFindings(data, await resolveLinks(page, data.links, data.url), where));
+      findings.push(...linkFindings(data, await resolveLinks(page, data.links, data.url, settings.linkAnswers), where));
     }
     if (settings.checks.has("vitals")) findings.push(...vitalsFindings(vitals, where));
     if (design !== null) findings.push(...designFindings([...data.design, ...motionRows], where));
@@ -557,6 +561,7 @@ export async function runFloor(options: FloorOptions): Promise<FloorResult> {
         : new Set(options.tokens.map((colour) => colour.toLowerCase())),
     storageState: options.storageState ?? null,
     exceptions: options.exceptions ?? [],
+    linkAnswers: new Map(),
   };
   if (options.targets.length === 0) throw new Error("no page to measure");
   if (options.widths.length === 0) throw new Error("no width to measure at");
