@@ -80,6 +80,11 @@ and 11.5.1), builds and packs the tarball once, asserts what is in it, and publi
 through npm trusted publishing. Nothing else may publish, and **no publish token exists**: it is
 OIDC or nothing.
 
+Once npm has the version, a separate job creates the GitHub release for the tag, with that
+version's section of `CHANGELOG.md` as its notes. If only that job fails, use **Re-run failed
+jobs**: npm is not asked to publish again, and a version that already has its release is left as
+it is.
+
 `1.0.0` is the one exception in this repository's history. A trusted publisher can only be
 attached to a package that already exists, so the first version was published by the maintainer
 by hand. Every version after it goes through the workflow.

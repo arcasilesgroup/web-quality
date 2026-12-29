@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -19,6 +19,7 @@ interface Step {
 }
 
 interface Job {
+  readonly needs?: string;
   readonly environment?: string;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly steps?: readonly Step[];
@@ -52,6 +53,10 @@ function invokes(step: Step, command: string): boolean {
 /** Where in the publish job the first step that invokes a command sits, or -1. */
 const stepInvoking = (command: string): number => steps.findIndex((step) => invokes(step, command));
 
+/** The names of the jobs that match, in the order the workflow declares them. */
+const jobsWhere = (matches: (job: Job) => boolean): string[] =>
+  Object.entries(release.jobs).flatMap(([name, job]) => (matches(job) ? [name] : []));
+
 describe("the file npm's trusted publisher is bound to", () => {
   test("is the only workflow that publishes", () => {
     const publishers = readdirSync(workflowsAt)
@@ -76,8 +81,8 @@ describe("the token that makes provenance possible", () => {
   });
 
   test("only the publish job may mint it, and only it needs to", () => {
-    expect(publish?.permissions?.["id-token"]).toBe("write");
-    expect(release.jobs["verify"]?.permissions?.["id-token"]).toBeUndefined();
+    expect(jobsWhere((job) => job.permissions?.["id-token"] !== undefined)).toEqual(["publish"]);
+    expect(publish?.permissions).toEqual({ contents: "read", "id-token": "write" });
   });
 
   test("the publish job runs in the environment npm's trusted publisher names", () => {
@@ -177,6 +182,59 @@ describe("what it proves before it publishes", () => {
     for (const gate of ["bun run typecheck", "bun run lint", "bun test", "bun run test:browser"]) {
       expect(verifyCommands).toContain(gate);
     }
+  });
+});
+
+// The maintainer's ask of 2026-12-29: every version npm serves has its GitHub release.
+describe("the GitHub release that follows npm", () => {
+  const changelog = readFileSync(resolve(import.meta.dir, "..", "CHANGELOG.md"), "utf8");
+  const creating = (release.jobs["github-release"]?.steps ?? []).find((step) => invokes(step, "gh release create"));
+
+  /** Runs the step on the real changelog, with a `gh` that records what it was asked to create. */
+  function releasing(tag: string, already: "released" | "unreleased"): { status: number | null; created: string[]; notes: string } {
+    const scratch = mkdtempSync(join(tmpdir(), "web-quality-release-"));
+    const asked = join(scratch, "created.txt");
+    try {
+      writeFileSync(
+        join(scratch, "gh"),
+        `#!/bin/sh\nif [ "$2" = view ]; then exit ${already === "released" ? 0 : 1}; fi\nprintf '%s\\n' "$@" > "${asked}"\n`,
+        { mode: 0o755 },
+      );
+      const { status } = spawnSync("bash", ["-c", creating?.run ?? "exit 99"], {
+        cwd: resolve(import.meta.dir, ".."),
+        env: { ...process.env, PATH: `${scratch}:${process.env["PATH"]}`, RUNNER_TEMP: scratch, GITHUB_REF_NAME: tag },
+      });
+      const created = existsSync(asked) ? readFileSync(asked, "utf8").trimEnd().split("\n") : [];
+      const notesAt = created.indexOf("--notes-file") + 1;
+      return { status, created, notes: notesAt === 0 ? "" : readFileSync(created[notesAt] ?? "", "utf8") };
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+
+  test("is the only job that may write here, and running it again publishes nothing", () => {
+    expect(jobsWhere((job) => job.permissions?.["contents"] === "write")).toEqual(["github-release"]);
+    expect(release.jobs["github-release"]?.needs).toBe("publish");
+    expect(jobsWhere((job) => (job.steps ?? []).some((step) => invokes(step, "npm publish")))).toEqual(["publish"]);
+  });
+
+  test("names the pushed tag and carries that version's changelog section, nothing more", () => {
+    const { status, created, notes } = releasing("v1.0.2", "unreleased");
+    expect(status).toBe(0);
+    expect(created.slice(0, 6)).toEqual(["release", "create", "v1.0.2", "--verify-tag", "--title", "v1.0.2"]);
+    const section = changelog.slice(changelog.indexOf("# 1.0.2\n") + "# 1.0.2\n".length, changelog.indexOf("# 1.0.1\n"));
+    expect(notes).toBe(section);
+  });
+
+  test("a version that already has its release is left alone, and the run passes", () => {
+    const { status, created } = releasing("v1.0.2", "released");
+    expect(status).toBe(0);
+    expect(created).toEqual([]);
+  });
+
+  test("the manifest's version has a changelog section, or the gates stop it before npm", () => {
+    const { version } = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "package.json"), "utf8")) as { version: string };
+    expect(releasing(`v${version}`, "unreleased").notes.trim()).not.toBe("");
   });
 });
 

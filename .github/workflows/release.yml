@@ -132,3 +132,29 @@ jobs:
           echo "Package: @arcasiles/web-quality@$(node -p 'require("./package.json").version')"
           echo "Tarball: $TARBALL"
           echo "CI run URL: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  # A job of its own, for two reasons: the job that publishes never holds a token that can
+  # write to this repository, and "Re-run failed jobs" repeats this half without asking npm
+  # to publish the same version twice.
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # creates the release; the tag it names already exists
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Create the GitHub release from this version's changelog section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
+            echo "$GITHUB_REF_NAME already has its GitHub release; it is left as it is."
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v heading="# ${GITHUB_REF_NAME#v}" '/^# [0-9]/ { inside = ($0 == heading); next } inside' CHANGELOG.md > "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes"
