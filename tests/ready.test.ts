@@ -24,6 +24,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 interface SiteOptions {
   readonly omitHeader?: string;
   readonly sitemap?: boolean;
+  readonly sitemapOmits?: string;
   readonly soft404?: boolean;
   readonly version?: boolean;
   readonly privacyLink?: boolean;
@@ -141,12 +142,14 @@ Sitemap: {origin}/sitemap.xml
 `;
 }
 
-function sitemapXml(): string {
+function sitemapXml(omitted?: string): string {
+  const urls = ["/", "/about", "/privacy"]
+    .filter((path) => path !== omitted)
+    .map((path) => `<url><loc>{origin}${path}</loc><lastmod>2026-12-01</lastmod></url>`)
+    .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>{origin}/</loc><lastmod>2026-12-01</lastmod></url>
-<url><loc>{origin}/about</loc><lastmod>2026-12-01</lastmod></url>
-<url><loc>{origin}/privacy</loc><lastmod>2026-12-01</lastmod></url>
+${urls}
 </urlset>
 `;
 }
@@ -180,7 +183,7 @@ async function startSite(options: SiteOptions = {}): Promise<Fixture> {
       if (url.pathname === "/robots.txt") return new Response(fill(robotsTxt()), { headers: headersFor("text/plain") });
       if (url.pathname === "/sitemap.xml") {
         if (options.sitemap === false) return new Response("not found\n", { status: 404, headers: headersFor("text/plain") });
-        return new Response(fill(sitemapXml()), { headers: headersFor("application/xml") });
+        return new Response(fill(sitemapXml(options.sitemapOmits)), { headers: headersFor("application/xml") });
       }
       if (url.pathname === "/llms.txt") {
         const llms = `# Example\n\n> Example previews Markdown and code on macOS.\n\n## Docs\n\n- [Home]({origin}/)\n`;
@@ -312,6 +315,12 @@ describe("each part taken away fails a needed point", () => {
       expected: "content-security-policy",
     },
     { name: "the sitemap is taken away", options: { sitemap: false }, point: "search", expected: "sitemap" },
+    {
+      name: "the sitemap leaves out a public page",
+      options: { sitemapOmits: "/privacy" },
+      point: "search",
+      expected: "does not list /privacy",
+    },
     { name: "the real 404 is taken away", options: { soft404: true }, point: "search", expected: "404" },
     { name: "the version file is taken away", options: { version: false }, point: "version", expected: "answers 404" },
     { name: "the privacy link is taken away", options: { privacyLink: false }, point: "privacy", expected: "no privacy link on /" },
