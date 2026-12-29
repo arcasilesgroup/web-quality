@@ -8,7 +8,7 @@ import { POINTS, ReadyFailure, readProfile } from "./ready-profile.ts";
 
 export const READY_USAGE_LINE = "web-quality ready <address> [options]";
 
-export const READY_DESCRIPTION = "check a live site against the 15-point website standard with read-only requests";
+export const READY_DESCRIPTION = "check a live site against the 15-point website standard; the cookies point opens the page in a real browser";
 
 export interface ReadyCliFlag {
   readonly flag: string;
@@ -26,8 +26,9 @@ export const READY_OPTIONS: readonly ReadyCliFlag[] = [
 
 export const READY_USAGE = `${READY_USAGE_LINE} — ${READY_DESCRIPTION}
 
-  Reads the live site with GET requests only, plus the profile file in its repository.
-  It sends no form and changes nothing.
+  Reads the live site with GET requests only, plus the profile file in its repository,
+  and opens the page in the pinned Chromium for the cookies point when the profile
+  declares cookies. It sends no form and changes nothing.
 
 Points (${POINTS.length})
 ${POINTS.map((point, index) => `  ${String(index + 1).padStart(2)}  ${point.id.padEnd(13)} ${point.title}`).join("\n")}
@@ -48,9 +49,12 @@ The profile (website-ready.json) is a small JSON object in the site's repository
   version               { url, field } of the version file compared with main
   steps                 { file, headings } of the written runbook; headings default to
                         Publish, Go back, Repair, Who is told
+  cookies               { page, choice, necessary, necessaryHosts, purposes, embeds }:
+                        what the cookie banner and its real-browser check read
 
-Statuses: works, off, missing, not-needed, not-proven. The cookies point reports
-not-proven until the cookie-kit part builds its browser check. A point the profile only
+Statuses: works, off, missing, not-needed, not-proven. The cookies point opens the
+page in a real browser when the profile declares its cookies section; a site that
+needs no banner marks cookies not-needed with its reason. A point the profile only
 claims, with no dated proof, is never works.
 
 Exit codes

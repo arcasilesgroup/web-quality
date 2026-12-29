@@ -20,6 +20,7 @@ the client's name, texts and accounts.
 | Newest version live | `src/pages/version.json.ts` (`/version.json` names the built commit) |
 | security.txt | `public/.well-known/security.txt` |
 | Privacy notice fed from the profile | `src/pages/privacy.astro`, reading `website-ready.json` |
+| Cookie banner, cookie page and outside placeholder | `src/cookies/`, `src/pages/cookies.astro`, `src/components/EmbedPlaceholder.astro`; the banner appears only when `website-ready.json` declares an optional purpose, and Cookie settings stays in the footer |
 | Ready profile | `website-ready.json` |
 | Tests | `tests/site.test.mjs` |
 | Checks before a change is published | `.github/workflows/check.yml` |
@@ -30,9 +31,11 @@ the client's name, texts and accounts.
 1. Copy this `starter/` folder into the new repository, without `node_modules/`, `dist/` or
    `.astro/`.
 2. Replace the placeholder identity:
-   - `website-ready.json`: `site`, `owner`, `providers`, `notNeeded`, `privacy`, `version`,
-     `steps`. The privacy notice and the ready check both read this file, so they cannot
-     disagree. Leave `proofs` empty until each proof really happens.
+   - `website-ready.json`: `site`, `owner`, `providers`, `cookies`, `notNeeded`, `privacy`,
+     `version`, `steps`. The privacy notice, cookie page and ready check all read this file,
+     so they cannot disagree. Leave `proofs` empty until each proof really happens. Keep
+     `cookies.purposes` and `cookies.embeds` empty until the site really uses them; the
+     banner appears only when a purpose is declared.
    - `src/data/site.ts`: `SAME_AS` (the owner's official profile links), `PRIVACY_CONTACT`,
      `LANGUAGE`, and the `HOME` title, description and intro.
    - `public/.well-known/security.txt`: a real contact and an `Expires` date within a year.
@@ -69,10 +72,15 @@ the client's name, texts and accounts.
   text in the client's language. A client in a regulated or sensitive sector (law, health, a
   shop with payments) may need more than this notice says: check what the client's sector
   asks before publishing.
-- **What applies.** Narrow `notNeeded` and `providers` to what the client's site really does.
-  A site with a form keeps data and therefore needs a backup and restore proof (`backup`).
-  A site that embeds a map or a video needs the placeholder and a press before the embed
-  loads (the cookie standard).
+- **What applies.** Narrow `notNeeded`, `providers` and `cookies` to what the client's site
+  really does. A site with a form keeps data and therefore needs a backup and restore proof
+  (`backup`). A site that embeds a map or a video declares it in `cookies.embeds` and uses
+  the placeholder, which loads it only when the visitor presses the button; add the embed's
+  host to `frame-src` in `public/_headers` (the starter allows OpenStreetMap, Google Maps,
+  YouTube no-cookie and Vimeo as a starting point). A site that uses optional analytics,
+  recordings, personalisation or ads declares each purpose and every cookie or storage item
+  in `cookies`; the cookie page is built from that declaration, and the choice cookie must
+  be declared under `cookies.necessary` too.
 - **No client name in a public repository.** The client's profile lives in the client's own
   repository. The placeholder `Example Site`, `Example Owner` and `example.com` never reach
   production.
@@ -111,6 +119,43 @@ that repository's own guides for the visual and copy rules.
 The privacy notice page itself stays fed from `website-ready.json`; the kit changes its
 look, not its facts.
 
+## Cookies and outside content
+
+The cookie kit follows the cookie standard: nothing optional is stored or contacted before
+a choice, Accept all and Only necessary look the same, Configure opens with every purpose
+unticked and has a Save button, Cookie settings stays in the footer, a choice lasts 12
+months and a new purpose asks again.
+
+- **The banner appears only when `website-ready.json` declares `cookies.purposes`.** With
+  no purpose and no embed the site has no banner and marks `cookies` not needed with its
+  reason; the cookie page says nothing optional is stored. Add a purpose to
+  `cookies.purposes` (and the choice cookie to `cookies.necessary`), remove the
+  `notNeeded.cookies` reason, and the starter renders the banner, the Configure panel and
+  the footer Cookie settings button in English or Spanish, following `LANGUAGE`.
+- **Declare every cookie and storage entry** in `cookies.necessary` or the purpose's
+  `storage`: name, type (`cookie`, `localStorage`, `sessionStorage` or `indexedDB`),
+  provider, purpose and duration. The cookie page is generated from this profile, and the
+  browser check fails when the browser stores or contacts anything the declaration does
+  not list. `cookies.necessaryHosts` names the providers a site contacts without a choice,
+  such as Sentry and cookieless PostHog; each purpose names its own `hosts`.
+- **A map or video of another company** is declared in `cookies.embeds`; `src/pages/index.astro`
+  renders `EmbedPlaceholder`, and `src/cookies/embed.ts` creates the iframe only when the
+  visitor presses its button. Nothing from that company loads before the press.
+- **What Only necessary keeps** is the choice cookie and the site's necessary storage. If a
+  purpose is added later, the stored choice does not know its id, so the banner asks again.
+- **The check** is part of `web-quality ready` (the cookies point) and runs alone:
+
+  ```bash
+  npx @arcasiles/web-quality cookies https://www.example.com/ --profile website-ready.json --repo .
+  ```
+
+  It opens the page in the pinned Chromium with no choice, with Only necessary and with
+  Accept all, and fails when an undeclared cookie or storage entry is written, an
+  undeclared host is contacted, the two main buttons differ in size, colour or shape, a
+  purpose arrives ticked, the footer control is missing, the choice does not last 12
+  months, a purpose is pre-ticked, the placeholder loads early, the cookie page omits a
+  declared entry, or the banner cannot be used with keyboard and screen reader.
+
 ## Monitoring: built and switched off
 
 The monitoring setup follows the group's monitoring standard: Sentry (EU) for errors and one
@@ -135,6 +180,9 @@ leaves the browser.
 - `site`, `owner`: the names the privacy notice must mention.
 - `providers`: `errors`, `watched` and `visits`, each with a `name` and `region: "eu"` where
   the provider receives visitor data.
+- `cookies`: `page`, `choice` (`name`, `months: 12`), `necessary`, `necessaryHosts`,
+  `purposes` and `embeds`; the banner, the cookie page and the real-browser cookie check
+  all read it.
 - `notNeeded`: a point id mapped to the reason this site does not need it. The starter marks
   `logs` (no server), `agents` (only pages), `cookies` (nothing optional is stored) and
   `backup` (the site keeps no data of its own).
@@ -170,8 +218,10 @@ RUNBOOK.md                  publish, go back, repair, who is told
 public/_headers             security headers for Cloudflare Pages (and other static hosts)
 public/.well-known/security.txt
 public/og-card.png          placeholder share picture (1200×630)
-src/layouts/Base.astro      head meta, structured data, footer with the privacy link, monitoring
-src/pages/                  home, privacy, 404, robots.txt, sitemap.xml, llms.txt, version.json
+src/layouts/Base.astro      head meta, structured data, footer links, cookie banner, monitoring
+src/cookies/                banner, consent record, embed loader and English/Spanish words
+src/components/             EmbedPlaceholder for a map or video that loads on a press
+src/pages/                  home, privacy, cookies, 404, robots.txt, sitemap.xml, llms.txt, version.json
 src/data/site.ts            placeholder identity and page copy to replace
 src/discovery/              robots.txt, llms.txt and JSON-LD builders
 src/monitoring/             Sentry, PostHog and the scrubber, switched off without settings

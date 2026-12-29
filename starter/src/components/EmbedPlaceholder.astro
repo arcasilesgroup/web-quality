@@ -1,0 +1,31 @@
+---
+// A map or video from another company rendered as a placeholder. No iframe, image or
+// script from that company is in the page until the visitor presses the button.
+import { LANGUAGE } from "../data/site";
+import { cookieTexts } from "../cookies/text";
+import type { CookieEmbedDeclaration } from "../data/site";
+
+interface Props {
+  embed: CookieEmbedDeclaration;
+  allow?: string;
+}
+
+const { embed, allow } = Astro.props;
+const text = cookieTexts(LANGUAGE);
+const loadLabel = embed.kind === "video" ? text.loadVideo : text.loadMap;
+---
+
+<div
+  class="embed-placeholder"
+  data-embed
+  data-embed-id={embed.id}
+  data-embed-kind={embed.kind}
+  data-embed-provider={embed.provider}
+  data-embed-title={embed.title}
+  data-embed-src={embed.src}
+  data-embed-allow={allow ?? ""}
+>
+  <p><strong>{embed.provider}</strong> — {text.embedNotice(embed.provider)}</p>
+  <button type="button" class="embed-load" data-embed-load>{loadLabel}</button>
+</div>
+<script>import "../cookies/embed";</script>

@@ -4,7 +4,7 @@
 // cannot disagree. Retention follows the monitoring standard: 30 days in Sentry, 12
 // months in PostHog.
 import Base from "../layouts/Base.astro";
-import { OWNER, PRIVACY_CONTACT, PROVIDERS, SITE } from "../data/site";
+import { COOKIES, OWNER, PRIVACY_CONTACT, PROVIDERS, SITE } from "../data/site";
 
 const title = `Privacy notice: ${SITE}`;
 const description = `What ${SITE} collects, who receives it and how long it is kept.`;
@@ -21,7 +21,15 @@ const collectsNothing = errors === undefined && visits === undefined;
   </p>
 
   <h2>What this website collects</h2>
-  <p>This website sets no cookies and stores nothing in your browser.</p>
+  {COOKIES.purposes.length === 0 ? (
+    <p>This website sets no cookies and stores nothing in your browser.</p>
+  ) : (
+    <p>
+      This website stores your cookie choice for 12 months and, if you accept, stores optional data for{" "}
+      {COOKIES.purposes.map((purpose) => purpose.name).join(", ")}. The{" "}
+      <a href={COOKIES.page}>cookie notice</a> lists every cookie and storage entry, who sets it and how long it is kept.
+    </p>
+  )}
   {errors !== undefined && (
     <p>
       When a page fails, the error is sent to {errors.name} in the European Union so that we can fix it. An error report

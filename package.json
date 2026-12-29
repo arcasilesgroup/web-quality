@@ -59,7 +59,7 @@
     "build": "bun run scripts/build.ts",
     "prepack": "bun run build",
     "test": "bun test",
-    "test:browser": "bun test ./tests/floor.browser.ts",
+    "test:browser": "bun test ./tests/floor.browser.ts ./tests/cookies.browser.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src tests scripts",
     "check": "bun run typecheck && bun run lint && bun test"

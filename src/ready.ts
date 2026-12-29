@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { type Finding as ProbeFinding, type Report as ProbeReport, CRAWLERS, parseRobots, probeSite } from "./geo-seo/probe.mjs";
+import { checkCookies, cookieSummary } from "./cookies.ts";
 import {
   POINTS,
   type PointId,
@@ -447,6 +448,7 @@ interface GradingContext {
   readonly profile: ReadyProfile;
   readonly repoDir: string;
   readonly today: string;
+  readonly cookieOutcome: Outcome | undefined;
 }
 
 function gradeProvider(context: GradingContext, role: "errors" | "visits", proofName: "errors" | "visits", done: string): Outcome {
@@ -582,12 +584,8 @@ function gradePrivacy({ evidence, profile }: GradingContext): Outcome {
   };
 }
 
-function gradeCookies(): Outcome {
-  // The browser check belongs to the cookie-kit part; until then the point is never claimed.
-  return {
-    status: "not-proven",
-    why: "the cookie check opens the page in a real browser and belongs to the cookie-kit part; not built yet",
-  };
+function gradeCookies({ cookieOutcome }: GradingContext): Outcome {
+  return cookieOutcome ?? { status: "not-proven", why: "the cookie check did not run" };
 }
 
 function gradeBackup({ profile, today }: GradingContext): Outcome {
@@ -623,8 +621,14 @@ function gradeChecks({ profile, today }: GradingContext): Outcome {
   return { status: "works", why: `tests passed on main on ${proof.date}` };
 }
 
-function evaluatePoints(evidence: Evidence, profile: ReadyProfile, repoDir: string, today: string): PointResult[] {
-  const context: GradingContext = { evidence, profile, repoDir, today };
+function evaluatePoints(
+  evidence: Evidence,
+  profile: ReadyProfile,
+  repoDir: string,
+  today: string,
+  cookieOutcome: Outcome | undefined,
+): PointResult[] {
+  const context: GradingContext = { evidence, profile, repoDir, today, cookieOutcome };
   const graders: Readonly<Record<PointId, () => Outcome>> = {
     errors: () => gradeProvider(context, "errors", "errors", "a made-up error arrived"),
     logs: () => gradeLogs(context),
@@ -636,7 +640,7 @@ function evaluatePoints(evidence: Evidence, profile: ReadyProfile, repoDir: stri
     headers: () => gradeHeaders(context),
     accessibility: () => gradeAccessibility(context),
     privacy: () => gradePrivacy(context),
-    cookies: () => gradeCookies(),
+    cookies: () => gradeCookies(context),
     backup: () => gradeBackup(context),
     version: () => gradeVersion(context),
     checks: () => gradeChecks(context),
@@ -661,7 +665,16 @@ export async function checkReady(options: ReadyOptions): Promise<ReadyReport> {
   const target = `${origin}/`;
   const today = todayIso(options.now);
   const evidence = await collectEvidence(origin, options.profile, options.repoDir, options.fetchImpl ?? fetch);
-  const points = evaluatePoints(evidence, options.profile, options.repoDir, today);
+  let cookieOutcome: Outcome | undefined;
+  if (options.profile.notNeeded.cookies === undefined) {
+    if (options.profile.cookies === undefined) {
+      cookieOutcome = { status: "missing", why: "the profile declares no cookies section (cookies.page, purposes, storage)" };
+    } else {
+      const report = await checkCookies({ address: target, profile: options.profile });
+      cookieOutcome = { status: report.ok ? "works" : "missing", why: cookieSummary(report) };
+    }
+  }
+  const points = evaluatePoints(evidence, options.profile, options.repoDir, today, cookieOutcome);
   const count = (status: PointStatus): number => points.filter((point) => point.status === status).length;
   const summary: ReadySummary = {
     points: points.length,

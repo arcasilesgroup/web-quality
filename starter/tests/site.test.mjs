@@ -77,6 +77,7 @@ describe("the built folder carries every piece the standard asks for", () => {
   const files = [
     "index.html",
     "privacy/index.html",
+    "cookies/index.html",
     "404.html",
     "robots.txt",
     "sitemap.xml",
@@ -212,8 +213,9 @@ describe("the built pages answer like a public site", () => {
     const body = await response.text();
     assert.ok(body.includes(`<loc>${siteUrl}/</loc>`), "lists the home page");
     assert.ok(body.includes(`<loc>${siteUrl}${profile.privacy}/</loc>`), "lists the privacy page");
+    assert.ok(body.includes(`<loc>${siteUrl}${profile.cookies.page}/</loc>`), "lists the cookie page");
     const urls = body.match(/<url>[\s\S]*?<\/url>/g) ?? [];
-    assert.equal(urls.length, 2);
+    assert.equal(urls.length, 3);
     for (const url of urls) {
       const lastmod = url.match(/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/);
       assert.ok(lastmod, "each url carries a real last-modified date");
@@ -230,6 +232,7 @@ describe("the built pages answer like a public site", () => {
     assert.ok(lines.some((line) => line.startsWith(">")), "has a summary line");
     assert.ok(body.includes(absolute("/")), "links the home page");
     assert.ok(body.includes(absolute(`${profile.privacy}/`)), "links the privacy page");
+    assert.ok(body.includes(absolute(`${profile.cookies.page}/`)), "links the cookie page");
   });
 
   test("the version file names the built commit and security.txt names a contact", async () => {

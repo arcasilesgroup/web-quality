@@ -598,3 +598,109 @@ describe("the starter README states how to start a site and what changes for a c
     expect(readme).toContain("web-quality ready");
   });
 });
+
+describe("the starter cookie kit follows the profile", () => {
+  const purpose = {
+    id: "analytics",
+    name: "Analytics",
+    description: "Counts visits and pages read.",
+    provider: "Example Analytics",
+    hosts: ["https://analytics.example"],
+    storage: [
+      { name: "analytics_id", type: "cookie", provider: "Example Analytics", purpose: "Counts visits", duration: "12 months" },
+    ],
+  };
+  const embed = {
+    id: "map",
+    provider: "OpenStreetMap",
+    kind: "map",
+    title: "Map",
+    src: "https://www.openstreetmap.org/export/embed.html?bbox=0",
+  };
+  const choice = { name: "cookie_choice", type: "cookie", provider: "This site", purpose: "Remembers your cookie choice", duration: "12 months" };
+
+  function cookieProfile(profile: Json, withOptional: boolean): Json {
+    const copy = JSON.parse(JSON.stringify(profile)) as Json;
+    const notNeeded = copy["notNeeded"] as Record<string, string>;
+    if (withOptional) delete notNeeded["cookies"];
+    copy["cookies"] = {
+      page: "/cookies",
+      choice: { name: "cookie_choice", months: 12 },
+      necessary: withOptional ? [choice] : [],
+      necessaryHosts: ["https://eu.i.posthog.com", "https://*.ingest.de.sentry.io"],
+      purposes: withOptional ? [purpose] : [],
+      embeds: withOptional ? [embed] : [],
+    };
+    return copy;
+  }
+
+  test("no banner without optional purposes, and the cookie page says nothing optional is stored", () => {
+    const home = readFileSync(join(configuredDist, "index.html"), "utf8");
+    expect(home).not.toContain("data-cookie-banner");
+    expect(home).not.toContain("data-cookie-settings");
+    const page = readFileSync(join(configuredDist, "cookies", "index.html"), "utf8");
+    expect(page).toContain("sets no optional cookies");
+    expect(page).toContain("keeps nothing in your browser");
+  });
+
+  test("a declared purpose builds the banner, the cookie page from the profile and the outside placeholder", () => {
+    const profilePath = join(repo, "website-ready.json");
+    const outDir = join(workspace, "cookie-kit-en");
+    writeFileSync(profilePath, `${JSON.stringify(cookieProfile(JSON.parse(launchedProfileText) as Json, true), null, 2)}\n`);
+    try {
+      buildStarter(repo, { SITE_URL: origin }, outDir);
+      const home = readFileSync(join(outDir, "index.html"), "utf8");
+      expect(home).toContain("data-cookie-banner");
+      expect(home).toMatch(/role="dialog"/);
+      expect(home).toContain("Accept all");
+      expect(home).toContain("Only necessary");
+      expect(home).toContain("Configure");
+      expect(home).toContain("data-cookie-purpose");
+      expect(home).toContain('value="analytics"');
+      expect(home).not.toMatch(/data-cookie-purpose[^>]*\bchecked\b/);
+      expect(home).toMatch(/<script type="module" src="\/_astro\/[^"]+\.js"><\/script>/);
+      expect(home).toContain("OpenStreetMap");
+      expect(home).toContain("data-embed-src");
+      expect(home).not.toContain("<iframe");
+
+      const page = readFileSync(join(outDir, "cookies", "index.html"), "utf8");
+      for (const fact of ["analytics_id", "Example Analytics", "Counts visits", "12 months", "cookie_choice", "Analytics", "OpenStreetMap"]) {
+        expect(page).toContain(fact);
+      }
+      expect(page).toContain("data-cookie-settings");
+
+      const privacy = readFileSync(join(outDir, "privacy", "index.html"), "utf8");
+      expect(privacy).toContain("Analytics");
+      expect(privacy).toContain("/cookies");
+    } finally {
+      writeFileSync(profilePath, launchedProfileText);
+    }
+  });
+
+  test("the same banner speaks Spanish when the site language is Spanish", () => {
+    const profilePath = join(repo, "website-ready.json");
+    const sitePath = join(repo, "src", "data", "site.ts");
+    const outDir = join(workspace, "cookie-kit-es");
+    const savedSite = readFileSync(sitePath, "utf8");
+    writeFileSync(profilePath, `${JSON.stringify(cookieProfile(JSON.parse(launchedProfileText) as Json, true), null, 2)}\n`);
+    editFile(sitePath, (text) => text.replace('export const LANGUAGE = "en";', 'export const LANGUAGE = "es";'));
+    try {
+      buildStarter(repo, { SITE_URL: origin }, outDir);
+      const home = readFileSync(join(outDir, "index.html"), "utf8");
+      expect(home).toMatch(/<html lang="es">/);
+      expect(home).toContain("Aceptar todo");
+      expect(home).toContain("Solo las necesarias");
+      expect(home).toContain("Configurar");
+      expect(home).toContain("Guardar");
+      expect(home).toContain("Configuración de cookies");
+      expect(home).toContain("Cargar mapa");
+      expect(home).not.toContain("Only necessary");
+      const page = readFileSync(join(outDir, "cookies", "index.html"), "utf8");
+      expect(page).toContain("Política de cookies");
+      expect(page).toContain("Mapas y vídeos de otras empresas");
+    } finally {
+      writeFileSync(profilePath, launchedProfileText);
+      writeFileSync(sitePath, savedSite);
+    }
+  });
+});

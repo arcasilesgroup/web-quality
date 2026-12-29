@@ -67,6 +67,49 @@ export interface StepsGuide {
   readonly headings: readonly string[];
 }
 
+export const COOKIE_STORAGE_TYPES = ["cookie", "localStorage", "sessionStorage", "indexedDB"] as const;
+
+export type CookieStorageType = (typeof COOKIE_STORAGE_TYPES)[number];
+
+/** One thing the site keeps in a visitor's browser, with who set it, why and for how long. */
+export interface CookieStorageEntry {
+  readonly name: string;
+  readonly type: CookieStorageType;
+  readonly provider: string;
+  readonly purpose: string;
+  readonly duration: string;
+}
+
+/** One optional purpose: asked for in the banner, allowed only after a yes. */
+export interface CookiePurpose {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly provider?: string;
+  readonly hosts: readonly string[];
+  readonly storage: readonly CookieStorageEntry[];
+}
+
+/** A map or video of another company that loads only after a press. */
+export interface CookieEmbed {
+  readonly id: string;
+  readonly provider: string;
+  readonly kind: "map" | "video";
+  readonly title: string;
+  readonly src: string;
+  readonly hosts: readonly string[];
+}
+
+/** Everything the cookie point and the starter's banner read from the profile. */
+export interface CookieDeclaration {
+  readonly page: string;
+  readonly choice: { readonly name: string; readonly months: number };
+  readonly necessary: readonly CookieStorageEntry[];
+  readonly necessaryHosts: readonly string[];
+  readonly purposes: readonly CookiePurpose[];
+  readonly embeds: readonly CookieEmbed[];
+}
+
 export interface ReadyProfile {
   readonly site?: string;
   readonly owner?: string;
@@ -76,6 +119,7 @@ export interface ReadyProfile {
   readonly privacy?: string;
   readonly version?: VersionLocator;
   readonly steps?: StepsGuide;
+  readonly cookies?: CookieDeclaration;
 }
 
 /** A refusal the caller prints as `error:`, `code:` and `help[]` and exits 2 for. */
@@ -94,10 +138,30 @@ export class ReadyFailure extends Error {
   }
 }
 
-const PROFILE_KEYS = new Set(["site", "owner", "providers", "notNeeded", "proofs", "privacy", "version", "steps"]);
+const PROFILE_KEYS = new Set(["site", "owner", "providers", "notNeeded", "proofs", "privacy", "version", "steps", "cookies"]);
 const PROVIDER_KEYS = new Set(["name", "region", "marker"]);
 const VERSION_KEYS = new Set(["url", "field"]);
 const STEPS_KEYS = new Set(["file", "headings"]);
+const COOKIE_KEYS = new Set(["page", "choice", "necessary", "necessaryHosts", "purposes", "embeds"]);
+const CHOICE_KEYS = new Set(["name", "months"]);
+const STORAGE_KEYS = new Set(["name", "type", "provider", "purpose", "duration"]);
+const PURPOSE_KEYS = new Set(["id", "name", "description", "provider", "hosts", "storage"]);
+const EMBED_KEYS = new Set(["id", "provider", "kind", "title", "src", "hosts"]);
+
+/** A host pattern is an http(s) URL, with `*.example.com` allowed in the hostname. */
+export function isHostPattern(value: string): boolean {
+  const pattern = value.trim();
+  if (pattern === "") return false;
+  if (pattern.includes("://")) {
+    try {
+      const url = new URL(pattern.replace("*", "wildcard"));
+      return /^https?:$/.test(url.protocol) && url.hostname !== "";
+    } catch {
+      return false;
+    }
+  }
+  return /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(pattern.toLowerCase());
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -141,6 +205,144 @@ function readStringList(file: string, field: string, value: unknown): string[] {
     throw new ReadyFailure("INVALID_PROFILE", `${file}: ${field} must be a non-empty list of headings`, "Run `web-quality ready --help` for the profile shape", field);
   }
   return value.map((item) => item.trim());
+}
+
+function readStorageEntry(value: unknown, field: string, fail: (field: string, message: string) => never): CookieStorageEntry {
+  if (!isRecord(value)) fail(field, `${field} must be an object with name, type, provider, purpose and duration`);
+  for (const key of Object.keys(value)) {
+    if (!STORAGE_KEYS.has(key)) fail(`${field}.${key}`, `${field} has an unknown key "${key}"`);
+  }
+  for (const key of ["name", "provider", "purpose", "duration"] as const) {
+    if (!isText(value[key])) fail(`${field}.${key}`, `${field}.${key} must be non-empty text`);
+  }
+  const type = value["type"] === undefined ? "cookie" : value["type"];
+  if (typeof type !== "string" || !(COOKIE_STORAGE_TYPES as readonly string[]).includes(type)) {
+    fail(`${field}.type`, `${field}.type must be one of ${COOKIE_STORAGE_TYPES.join(", ")}`);
+  }
+  return {
+    name: (value["name"] as string).trim(),
+    type: type as CookieStorageType,
+    provider: (value["provider"] as string).trim(),
+    purpose: (value["purpose"] as string).trim(),
+    duration: (value["duration"] as string).trim(),
+  };
+}
+
+function readStorageList(value: unknown, field: string, fail: (field: string, message: string) => never): CookieStorageEntry[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail(field, `${field} must be a list of storage entries`);
+  return value.map((entry, index) => readStorageEntry(entry, `${field}[${index}]`, fail));
+}
+
+function readHostList(value: unknown, field: string, fail: (field: string, message: string) => never): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((host) => typeof host === "string" && isHostPattern(host))) {
+    fail(field, `${field} must be a list of http(s) hosts, such as https://eu.i.posthog.com or https://*.ingest.de.sentry.io`);
+  }
+  return (value as string[]).map((host) => host.trim());
+}
+
+function readCookies(value: unknown, fail: (field: string, message: string) => never): CookieDeclaration {
+  if (!isRecord(value)) fail("cookies", "cookies must be an object declaring the cookie page, purposes and storage");
+  for (const key of Object.keys(value)) {
+    if (!COOKIE_KEYS.has(key)) fail(`cookies.${key}`, `cookies has an unknown key "${key}"`);
+  }
+  if (!isText(value["page"])) fail("cookies.page", "cookies.page must be the cookie page path, such as /cookies");
+  const page = (value["page"] as string).trim();
+  if (!page.startsWith("/")) fail("cookies.page", "cookies.page must start with /");
+
+  let choiceName = "cookie_choice";
+  let choiceMonths = 12;
+  if (value["choice"] !== undefined) {
+    const raw = value["choice"];
+    if (!isRecord(raw)) fail("cookies.choice", "cookies.choice must be an object with name and months");
+    for (const key of Object.keys(raw)) {
+      if (!CHOICE_KEYS.has(key)) fail(`cookies.choice.${key}`, `cookies.choice has an unknown key "${key}"`);
+    }
+    if (raw["name"] !== undefined) {
+      if (!isText(raw["name"])) fail("cookies.choice.name", "cookies.choice.name must be the cookie that remembers the choice");
+      choiceName = (raw["name"] as string).trim();
+    }
+    if (raw["months"] !== undefined) {
+      if (raw["months"] !== 12) fail("cookies.choice.months", "cookies.choice.months must be 12: the cookie standard keeps a choice for 12 months");
+      choiceMonths = 12;
+    }
+  }
+
+  const necessary = readStorageList(value["necessary"], "cookies.necessary", fail);
+  const necessaryHosts = readHostList(value["necessaryHosts"], "cookies.necessaryHosts", fail);
+
+  const purposes: CookiePurpose[] = [];
+  const purposeIds = new Set<string>();
+  if (value["purposes"] !== undefined) {
+    if (!Array.isArray(value["purposes"])) fail("cookies.purposes", "cookies.purposes must be a list of optional purposes");
+    (value["purposes"] as unknown[]).forEach((entry, index) => {
+      const field = `cookies.purposes[${index}]`;
+      if (!isRecord(entry)) fail(field, `${field} must be an object with id, name, hosts and storage`);
+      for (const key of Object.keys(entry)) {
+        if (!PURPOSE_KEYS.has(key)) fail(`${field}.${key}`, `${field} has an unknown key "${key}"`);
+      }
+      if (!isText(entry["id"])) fail(`${field}.id`, `${field}.id must be non-empty text`);
+      const id = (entry["id"] as string).trim();
+      if (purposeIds.has(id)) fail(`${field}.id`, `${field}.id "${id}" is used twice`);
+      purposeIds.add(id);
+      if (!isText(entry["name"])) fail(`${field}.name`, `${field}.name must be non-empty text`);
+      if (entry["description"] !== undefined && !isText(entry["description"])) fail(`${field}.description`, `${field}.description must be text`);
+      if (entry["provider"] !== undefined && !isText(entry["provider"])) fail(`${field}.provider`, `${field}.provider must be text`);
+      purposes.push({
+        id,
+        name: (entry["name"] as string).trim(),
+        ...(entry["description"] === undefined ? {} : { description: (entry["description"] as string).trim() }),
+        ...(entry["provider"] === undefined ? {} : { provider: (entry["provider"] as string).trim() }),
+        hosts: readHostList(entry["hosts"], `${field}.hosts`, fail),
+        storage: readStorageList(entry["storage"], `${field}.storage`, fail),
+      });
+    });
+  }
+
+  const embeds: CookieEmbed[] = [];
+  const embedIds = new Set<string>();
+  if (value["embeds"] !== undefined) {
+    if (!Array.isArray(value["embeds"])) fail("cookies.embeds", "cookies.embeds must be a list of outside maps and videos");
+    (value["embeds"] as unknown[]).forEach((entry, index) => {
+      const field = `cookies.embeds[${index}]`;
+      if (!isRecord(entry)) fail(field, `${field} must be an object with id, provider, kind, title and src`);
+      for (const key of Object.keys(entry)) {
+        if (!EMBED_KEYS.has(key)) fail(`${field}.${key}`, `${field} has an unknown key "${key}"`);
+      }
+      if (!isText(entry["id"])) fail(`${field}.id`, `${field}.id must be non-empty text`);
+      const id = (entry["id"] as string).trim();
+      if (embedIds.has(id)) fail(`${field}.id`, `${field}.id "${id}" is used twice`);
+      embedIds.add(id);
+      for (const key of ["provider", "title", "src"] as const) {
+        if (!isText(entry[key])) fail(`${field}.${key}`, `${field}.${key} must be non-empty text`);
+      }
+      const kind = entry["kind"];
+      if (kind !== "map" && kind !== "video") fail(`${field}.kind`, `${field}.kind must be map or video`);
+      const src = (entry["src"] as string).trim();
+      let srcOrigin: string;
+      try {
+        const url = new URL(src);
+        if (!/^https?:$/.test(url.protocol)) throw new Error("not http");
+        srcOrigin = url.origin;
+      } catch {
+        fail(`${field}.src`, `${field}.src must be an absolute http(s) address`);
+        throw new Error("unreachable");
+      }
+      const hosts = entry["hosts"] === undefined ? [srcOrigin] : readHostList(entry["hosts"], `${field}.hosts`, fail);
+      if (hosts.length === 0) fail(`${field}.hosts`, `${field}.hosts needs at least the embed's host`);
+      embeds.push({
+        id,
+        provider: (entry["provider"] as string).trim(),
+        kind,
+        title: (entry["title"] as string).trim(),
+        src,
+        hosts,
+      });
+    });
+  }
+
+  return { page, choice: { name: choiceName, months: choiceMonths }, necessary, necessaryHosts, purposes, embeds };
 }
 
 /** Reads and validates the profile, refusing an unknown key, a bad date or a contradiction. */
@@ -237,6 +439,8 @@ export function readProfile(file: string): ReadyProfile {
     steps = { file, headings };
   }
 
+  const cookies = parsed["cookies"] === undefined ? undefined : readCookies(parsed["cookies"], fail);
+
   for (const [key, value] of [["site", parsed["site"]], ["owner", parsed["owner"]]] as const) {
     if (value !== undefined && !isText(value)) fail(key, `${key} must be non-empty text`);
   }
@@ -248,6 +452,9 @@ export function readProfile(file: string): ReadyProfile {
   }
   if (notNeeded.agents !== undefined && proofs.agents !== undefined) fail("notNeeded.agents", "notNeeded.agents and proofs.agents contradict each other");
   if (notNeeded.backup !== undefined && proofs.restore !== undefined) fail("notNeeded.backup", "notNeeded.backup and proofs.restore contradict each other");
+  if (notNeeded.cookies !== undefined && cookies !== undefined && (cookies.purposes.length > 0 || cookies.embeds.length > 0)) {
+    fail("notNeeded.cookies", "notNeeded.cookies contradicts cookies.purposes or cookies.embeds: a site that declares purposes or embeds needs the cookie check");
+  }
 
   return {
     providers,
@@ -258,5 +465,6 @@ export function readProfile(file: string): ReadyProfile {
     ...(privacy === undefined ? {} : { privacy }),
     ...(version === undefined ? {} : { version }),
     ...(steps === undefined ? {} : { steps }),
+    ...(cookies === undefined ? {} : { cookies }),
   };
 }

@@ -1,7 +1,9 @@
 ---
 import "../styles/global.css";
 import pkg from "../../package.json";
-import { HOME, LANGUAGE, OWNER, PRIVACY_PATH, SITE, absolute } from "../data/site";
+import { HOME, COOKIES, LANGUAGE, OWNER, PRIVACY_PATH, SITE, absolute } from "../data/site";
+import Banner from "../cookies/Banner.astro";
+import { cookieTexts } from "../cookies/text";
 import { serializeJsonLd, structuredDataFor } from "../discovery/structured-data";
 import { hasMonitoringConfig, resolveMonitoringConfig } from "../monitoring/config";
 
@@ -20,6 +22,8 @@ const {
 } = Astro.props;
 
 const path = Astro.url.pathname;
+const cookieText = cookieTexts(LANGUAGE);
+const hasPurposes = COOKIES.purposes.length > 0;
 const canonical = absolute(path);
 const shareImage = absolute("/og-card.png");
 const monitoring = resolveMonitoringConfig(import.meta.env, {
@@ -61,9 +65,14 @@ const jsonLd = structuredData ? serializeJsonLd(structuredDataFor({ path, title,
       <nav aria-label="Footer">
         <a href="/">Home</a>
         <a href={PRIVACY_PATH}>Privacy</a>
+        <a href={COOKIES.page}>{cookieText.cookiesLink}</a>
+        {hasPurposes && (
+          <button type="button" class="cookie-settings" data-cookie-settings>{cookieText.settings}</button>
+        )}
       </nav>
       <p>{OWNER}</p>
     </footer>
+    {hasPurposes && <Banner />}
     {hasMonitoringConfig(import.meta.env) && <script>import "../monitoring/start";</script>}
   </body>
 </html>
