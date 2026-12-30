@@ -2,8 +2,12 @@
 // the compact report. Every refusal is asserted here, before any browser opens.
 
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { hostMatches } from "../src/cookies.ts";
 import { parseCookiesArgs, renderCookiesText } from "../src/cookies-cli.ts";
+import { readProfile } from "../src/ready-profile.ts";
 
 describe("host patterns allow only the declared company", () => {
   test("exact origin, wildcard subdomain and protocol", () => {
@@ -30,7 +34,9 @@ describe("the cookies command line", () => {
       repo: ".",
       json: true,
       quiet: true,
+      press: true,
     });
+    expect(parseCookiesArgs(["https://example.com/", "--no-press"]).press).toBe(false);
   });
 
   test("refuses a missing, malformed or path-carrying address", () => {
@@ -45,12 +51,46 @@ describe("the cookies command line", () => {
       ok: false,
       target: "https://example.com/",
       findings: [{ rule: "storage", state: "no-choice", message: 'cookie "leak" is stored in no choice but the profile does not declare it' }],
-      states: { noChoice: false, necessary: true, all: true },
+      accepted: [],
+      notes: [],
+      pages: ["https://example.com/"],
+      states: { noChoice: false, necessary: true, all: null },
     });
     expect(text).toContain("ok: false");
     expect(text).toContain("no-choice,false");
+    // WEQ-17: a state never opened is not printed as done, and the pages opened are named.
+    expect(text).toContain("all,not opened");
+    expect(text).toContain("pages[1]: https://example.com/");
     expect(text).toContain("findings[1]{rule,state,message}:");
     expect(text).toContain("storage,no-choice,");
     expect(text).toContain("cookie check failed (storage)");
+  });
+});
+
+// WEQ-17: a site that keeps nothing may declare no cookie page, and a page on another
+// address of the same owner is accepted.
+describe("the profile's cookie page", () => {
+  const read = (cookies: Record<string, unknown>) => {
+    const folder = mkdtempSync(join(tmpdir(), "web-quality-profile-"));
+    const file = join(folder, "website-ready.json");
+    try {
+      writeFileSync(file, JSON.stringify({ cookies }));
+      return readProfile(file).cookies;
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+  const choice = { name: "cookie_choice", type: "cookie", provider: "This site", purpose: "Remembers your choice", duration: "12 months" };
+
+  test("may be left out only when nothing is kept, or be another address", () => {
+    expect(read({ necessaryHosts: ["https://eu.i.posthog.com"] })?.page).toBeUndefined();
+    expect(() => read({ necessary: [choice] })).toThrow("only a site that declares no storage");
+    expect(read({ page: "https://owner.example/legal/cookies", necessary: [choice] })?.page).toBe("https://owner.example/legal/cookies");
+    expect(() => read({ page: "legal/cookies" })).toThrow("a path such as /cookies, or an http(s) address");
+  });
+
+  test("the owner's decision on unequal buttons needs its reason and day", () => {
+    expect(() => read({ unequalButtons: { date: "2026-12-30" } })).toThrow("must say why");
+    expect(() => read({ unequalButtons: { reason: "The owner prefers it", date: "30 December" } })).toThrow("YYYY-MM-DD");
   });
 });

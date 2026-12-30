@@ -1,3 +1,34 @@
+# 1.6.0
+
+Released 2026-12-30. The cookie check reads all browser storage and recognises a site's own banner.
+
+## Fixed
+
+- **`web-quality cookies` reports local storage, session storage and IndexedDB.** 1.5.0 failed to
+  read them and reported none, so a clean result covered cookies and outside contacts only. A read
+  the browser refuses is now a finding.
+- **A site's own banner is recognised.** The banner, its buttons and the footer's Cookie settings
+  are found by their role and words, or by the profile's `names`, not only by the starter's
+  attributes. A disabled "necessary" checkbox is no longer a ticked purpose.
+- **The choice is read where the profile declares it**, localStorage included.
+- **Contacts that start late are seen** and are never put on a button that was not pressed.
+- **A state never opened is not reported as clean**, and the report names the pages opened.
+
+## Added
+
+- A site that keeps nothing may declare no cookie page, and `cookies.page` may be an address on
+  another site of the same owner.
+- `cookies.unequalButtons` records the owner's reason for unequal main buttons; the report shows
+  the difference without failing.
+- `--no-press` opens the page with no choice only.
+
+## Changed
+
+- Every connection to another origin is refused from the first press on, so checking a live site
+  starts no visitor counting. The browser therefore connects directly, not through a system proxy.
+- In `--json`, a state is `null` when it was not opened, and the report gains `pages`, `notes` and
+  `accepted`.
+
 # 1.5.0
 
 Released 2026-12-29. The cookie banner kit and its real-browser check, and the starter every new website starts from.
