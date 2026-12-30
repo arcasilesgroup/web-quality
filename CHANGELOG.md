@@ -1,6 +1,6 @@
 # 1.6.0
 
-Released 2026-12-30. The cookie check reads all browser storage and recognises a site's own banner.
+Released 2026-12-30. The cookie check reads all browser storage and recognises a site's own banner, and the contrast check no longer measures half-faded text.
 
 ## Fixed
 
@@ -10,6 +10,11 @@ Released 2026-12-30. The cookie check reads all browser storage and recognises a
 - **A site's own banner is recognised.** The banner, its buttons and the footer's Cookie settings
   are found by their role and words, or by the profile's `names`, not only by the starter's
   attributes. A disabled "necessary" checkbox is no longer a ticked purpose.
+- **The contrast check takes its picture with every CSS transition finished.** It made the text
+  transparent and took its picture a few frames later, while a page's own `transition` was still
+  painting it, so readable text was reported as failing and the count changed from run to run.
+  Pinned chrome with a transition was still painted over the text below it too. A result that used
+  to vary on such a page can change.
 - **The choice is read where the profile declares it**, localStorage included.
 - **Contacts that start late are seen** and are never put on a button that was not pressed.
 - **A state never opened is not reported as clean**, and the report names the pages opened.

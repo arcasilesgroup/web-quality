@@ -278,6 +278,24 @@ function smoothPage(): string {
     );
 }
 
+/**
+ * The sound page whose text changes paint through a CSS transition: a link with a nested label,
+ * one faint link, and a pinned dark bar above the second band. The transition is far longer than
+ * any run, so a picture taken without finishing it holds half-painted text on every computer.
+ */
+function transitionPage(): string {
+  return soundPage()
+    .replace("</style>", "  a, a span, .bar { transition: all 30s; }\n</style>")
+    .replace(
+      "</main>",
+      `<p><a href="#top"><span>Opening hours</span> and address</a></p>
+  <p><a href="#top" style="color: #8a8a8a">Faint link</a></p>
+  <div class="bar" style="position: fixed; top: 0; left: 0; right: 0; height: 60px; background: #111111"></div>
+  <p style="position: absolute; top: 910px; left: 24px; margin: 0">Below the first screen</p>
+</main>`,
+    );
+}
+
 /** A page whose palette is known: white ground, dark ink, one brand colour. */
 const TOKENS_PAGE = `<!doctype html>
 <html lang="en">
@@ -457,6 +475,16 @@ describe("a page that scrolls smoothly", () => {
     const result = await runFloor({ targets: [target("smooth.html")], widths: [390], checks: ["contrast"] });
     expect(result.findings).toEqual([]);
   }, 180_000);
+});
+
+// The bug: the picture was taken while a transition still painted the text the pass had hidden,
+// so readable links failed, and how many differed from run to run.
+describe("a page whose text and pinned bar have a CSS transition", () => {
+  test("is measured once they are fully hidden, and only the faint link is reported", async () => {
+    writeFileSync(join(root, "transition.html"), transitionPage());
+    const result = await runFloor({ targets: [target("transition.html")], widths: [390], checks: ["contrast"] });
+    expect(result.findings.map((finding) => finding.message)).toEqual([expect.stringContaining('"Faint link"')]);
+  });
 });
 
 describe("same-origin links", () => {

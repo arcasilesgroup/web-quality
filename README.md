@@ -71,7 +71,7 @@ do on the deployed site; the server stops when the run ends. Each page is named 
 
 | Pass | What it measures | The floor |
 |---|---|---|
-| `contrast` | text against the ground actually painted behind it, sampled from a screenshot taken with the glyphs made transparent | WCAG 2.2 AA: 4.5:1, or 3:1 when large (`--aaa` asks 7:1) |
+| `contrast` | text against the ground actually painted behind it, sampled from a screenshot taken with the glyphs made transparent and every CSS transition finished | WCAG 2.2 AA: 4.5:1, or 3:1 when large (`--aaa` asks 7:1) |
 | `links` | every same-origin page link, asked for the answer it gives from an anonymous probe, plus a fragment on the page being measured; the probe never fetches another origin | no HTTP 4xx or 5xx (a protected 401 or 403 counts as existing), no missing file, and the fragment on an id that page carries |
 | `overlap` | glyph rectangles of one run printed over another's | none: any shared paper is a finding |
 | `touch-target` | the box a finger actually gets, stretched links included | WCAG 2.5.8: 24×24 CSS px; targets inline in a sentence and undersized targets with a clear 24px circle are exempt, and a native control under 24px is a warning to confirm |
