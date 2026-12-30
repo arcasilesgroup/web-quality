@@ -371,6 +371,20 @@ async function hidePinned(page: Page): Promise<void> {
 }
 
 /**
+ * A CSS transition paints its in-between values over an `!important` declaration, so text
+ * just hidden, or chrome just unpinned, is still half painted for as long as the page's own
+ * duration says. Jumping each one to its end needs no wait, and reaches pseudo-elements and
+ * the page's own `!important` rules, which a `transition: none` stylesheet can lose to.
+ */
+async function finishTransitions(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const animation of document.getAnimations()) {
+      if (animation instanceof CSSTransition) animation.finish();
+    }
+  });
+}
+
+/**
  * The ground under every run, sampled from screenshots. One viewport-sized capture per
  * band of text, never one tall page: a tall page times a 2× scale runs past the
  * compositor's texture limit and comes back stitched, and every coordinate then points at
@@ -379,6 +393,8 @@ async function hidePinned(page: Page): Promise<void> {
 async function contrastPass(page: Page, data: LayoutData, where: { page: string; width: number }, level: "aa" | "aaa"): Promise<Finding[]> {
   const findings: Finding[] = [];
   const measure = async (runs: readonly RunRow[], topInDocument: number): Promise<Finding[]> => {
+    // Here and not after the hiding alone: scrolling to a band can start a transition too.
+    await finishTransitions(page);
     const bitmap = decodePng(await page.screenshot());
     return contrastFindings(bitmap, runs, { page: where.page, width: where.width, level, scale: DEVICE_SCALE, topInDocument });
   };
