@@ -274,23 +274,52 @@ npx @arcasiles/web-quality cookies https://example.com/ --profile website-ready.
 Only necessary and after Accept all. It records every cookie, local/session/IndexedDB entry and
 outside request and compares them with the profile's `cookies` declaration, and it fails when:
 
-- anything undeclared is stored or contacted in a state that does not allow it;
-- Accept all and Only necessary differ in size, colour or shape, or a label is not the page
-  language's word;
+- anything undeclared is stored or contacted in a state that does not allow it, or the browser
+  refuses to read the page's storage;
+- Accept all and Only necessary differ in size, colour or shape, unless the profile records the
+  owner's decision, or a label is not the page language's word or the profile's name for it;
 - a purpose arrives ticked in Configure, or Configure has no Save button;
-- the choice is not a 12-month cookie, or the banner asks again on reload;
+- the choice is not kept for 12 months, or the banner asks again on reload;
 - Cookie settings is not in the footer, or it cannot reopen the banner with the keyboard;
 - a map or video from another company loads before its placeholder is pressed;
 - the cookie page leaves out a declared storage entry, purpose or provider;
 - the banner fails axe's WCAG A/AA rules or cannot be reached and used with the keyboard;
 - the page shows a banner with no optional purpose, or no banner when one is declared.
 
+**Checking a live site counts no visit after a choice.** Before the first press on the site, every
+connection to another origin is cut and new ones are refused, so analytics that waits for consent never reaches
+its provider. What is contacted before any press reaches it, as any visit does. The price: storage
+that another company's script would set after consent is not seen, and the report says so. An
+analytics endpoint proxied through the site's own origin is not blocked. The browser connects
+through a local gate that does this, so a system proxy is not used. `--no-press` opens the
+page with no choice only and presses nothing.
+
+**What it does not see.** It opens the home page and reads the cookie page's text; it names both in
+`pages`. It watches the home page for at least 3 seconds after each load or press, and until no new
+request starts for 1 second, at most 10 seconds, so later storage and contacts are missed. A state
+that was not opened reads `not opened` (`null` in `--json`), never as clean. A choice kept in
+`localStorage` has no expiry, so its 12 months cannot be proven and `notes` says so.
+
+The banner and its controls are recognised by the starter's `data-cookie-*` attributes, or as a
+visitor finds them: a dialog or region that names cookies, buttons such as Accept all, Reject all
+or Personalizar, and the footer's Cookie settings. `names` in the profile gives other words.
+
 The profile's `cookies` section names `page`, `choice` (`name`, `months: 12`), `necessary`,
 `necessaryHosts`, `purposes` (`id`, `name`, `hosts`, `storage`) and `embeds` (`id`, `provider`,
 `kind`, `title`, `src`, `hosts`). Every storage entry is `{ name, type, provider, purpose,
-duration }`, with `type` one of `cookie`, `localStorage`, `sessionStorage` or `indexedDB`. The
-starter ships the matching banner, cookie page and outside-content placeholder; see its
-[README](starter/README.md). `--json` prints the findings as JSON. Exit `0` all rules hold, `1` a
+duration }`, with `type` one of `cookie`, `localStorage`, `sessionStorage` or `indexedDB`; the
+choice is read from the type declared for its name. A purpose's checkbox is the one whose value is
+its `id` or whose label holds its `name`.
+
+- `page` is a path, or an `https` address when the page lives on another site of the same owner. A
+  site that declares no storage, purpose or embed may leave it out.
+- `names` is optional: `{ banner, accept, necessary, configure, save, settings }`, each a text or
+  a list of texts.
+- `unequalButtons` is optional: `{ reason, date }`, the owner's decision to keep Accept all and
+  Only necessary unequal. The report lists the difference under `accepted` and does not fail.
+
+The starter ships the matching banner, cookie page and outside-content placeholder; see its
+[README](starter/README.md). `--json` prints the report as JSON. Exit `0` all rules hold, `1` a
 rule is broken, `2` a usage, profile or browser error.
 
 ## Start a new site

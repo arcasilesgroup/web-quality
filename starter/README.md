@@ -154,7 +154,9 @@ months and a new purpose asks again.
   undeclared host is contacted, the two main buttons differ in size, colour or shape, a
   purpose arrives ticked, the footer control is missing, the choice does not last 12
   months, a purpose is pre-ticked, the placeholder loads early, the cookie page omits a
-  declared entry, or the banner cannot be used with keyboard and screen reader.
+  declared entry, or the banner cannot be used with keyboard and screen reader. From its
+  first press on, every connection to another site is refused, so checking a live site
+  starts no visit counting; `--no-press` opens the page with no choice only.
 
 ## Monitoring: built and switched off
 

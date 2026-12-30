@@ -5,9 +5,11 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser } from "playwright-core";
 import { openBrowser } from "../src/browser.ts";
@@ -71,10 +73,13 @@ function variant(name: string, mutate: (dist: string) => void): string {
   return dist;
 }
 
-async function checkDist(dist: string, useProfile: ReadyProfile = profile): Promise<CookieCheckReport> {
+// The fixtures answer at once, so a short watch sees everything they do.
+const WATCH_MS = 300;
+
+async function checkDist(dist: string, useProfile: ReadyProfile = profile, options: { readonly watchMs?: number | undefined; readonly blockExternal?: boolean; readonly press?: boolean } = {}): Promise<CookieCheckReport> {
   const server = await createSiteServer(dist, 0);
   try {
-    return await checkCookies({ address: `${server.url}/`, profile: useProfile, browser, blockExternal: true });
+    return await checkCookies({ address: `${server.url}/`, profile: useProfile, browser, blockExternal: true, watchMs: WATCH_MS, ...options });
   } finally {
     await server.close();
   }
@@ -152,6 +157,7 @@ describe("the sound starter cookie kit passes the check in a real browser", () =
     expect(report.findings).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.states).toEqual({ noChoice: true, necessary: true, all: true });
+    expect(report.pages.map((page) => new URL(page).pathname)).toEqual(["/", "/cookies"]);
   });
 
   test("the same banner passes with Spanish labels when the page language is Spanish", async () => {
@@ -283,6 +289,201 @@ describe("one broken cookie rule makes the check fail", () => {
       editFile(join(target, "index.html"), (html) => html.replace('aria-labelledby="cookie-banner-title"', "")),
     );
     expectRule(await checkDist(dist), "screen-reader");
+  });
+});
+
+/** The sound starter build with one script added to its home page. */
+function planted(name: string, script: string): string {
+  return variant(name, (target) => {
+    writeFileSync(join(target, "planted.js"), script);
+    editFile(join(target, "index.html"), (html) => html.replace("</body>", '<script type="module" src="/planted.js"></script></body>'));
+  });
+}
+
+// The starter's content policy stops a script from reaching a host it does not name, so
+// a planted contact with one needs a build that sends no policy.
+function plantedOutside(name: string, script: string): string {
+  const dist = planted(name, script);
+  rmSync(join(dist, "_headers"));
+  return dist;
+}
+
+// WEQ-17: the command reports undeclared local storage, session storage and IndexedDB, as
+// its help page and README promise.
+describe("every kind of browser storage is read", () => {
+  test.each([
+    ["localStorage", 'localStorage.setItem("undeclared_key", "1");'],
+    ["sessionStorage", 'sessionStorage.setItem("undeclared_key", "1");'],
+    ["indexedDB", 'indexedDB.open("undeclared_key");'],
+  ])("an undeclared %s entry fails the check", async (type, script) => {
+    const report = await checkDist(planted(`planted-${type}`, script));
+    expect(report.findings.map((finding) => finding.message)).toContain(`${type} "undeclared_key" is stored in no choice but the profile does not declare it`);
+    expect(report.findings.every((finding) => finding.rule === "storage" && finding.message.startsWith(type))).toBe(true);
+  });
+
+  test("storage the browser refuses to read is a finding, never an empty list", async () => {
+    const dist = planted("unreadable", 'Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } });');
+    expectRule(await checkDist(dist), "storage", "could not read localStorage");
+  });
+});
+
+// WEQ-17: late contacts are seen, none is put on a button that was not pressed, and a
+// state never opened is not reported as done.
+describe("what was pressed and what was not", () => {
+  test("a contact that starts seconds after load is seen, and belongs to no choice", async () => {
+    const dist = plantedOutside("late-contact", 'setTimeout(() => void fetch("https://late.example/collect").catch(() => undefined), 2000);');
+    const report = await checkDist(dist, profile, { watchMs: undefined });
+    expect(report.findings.map((finding) => [finding.state, finding.message])).toEqual([["no-choice", "undeclared contact to https://late.example during no choice"]]);
+  });
+
+  test("without an Accept all button that state is never opened", async () => {
+    const dist = variant("no-accept", (target) =>
+      editFile(join(target, "index.html"), (html) => html.replace(/<button[^>]*data-cookie-action="accept"[^>]*>[\s\S]*?<\/button>/, "")),
+    );
+    const report = await checkDist(dist);
+    expect(report.states.all).toBeNull();
+    expect(report.states.necessary).toBe(true);
+  });
+
+  test("with press off, only the no-choice state is opened", async () => {
+    const report = await checkDist(baseDist, profile, { press: false });
+    expect(report.findings).toEqual([]);
+    expect(report.states).toEqual({ noChoice: true, necessary: null, all: null });
+  });
+
+  test("after a press nothing reaches another origin, not even on the way out", async () => {
+    let received = 0;
+    const outside = createServer((_request, response) => {
+      received += 1;
+      response.writeHead(204, { "access-control-allow-origin": "*" }).end();
+    });
+    await new Promise<void>((done) => outside.listen(0, "127.0.0.1", done));
+    const address = `http://127.0.0.1:${(outside.address() as AddressInfo).port}`;
+    try {
+      // What an analytics script does once the visitor accepts.
+      const dist = plantedOutside(
+        "counts-after-accept",
+        `const count = () => { if (document.cookie.includes("analytics")) { void fetch("${address}/collect").catch(() => undefined); navigator.sendBeacon("${address}/leave"); } };
+         window.addEventListener("cookie-choice", count); window.addEventListener("pagehide", count); count();`,
+      );
+      const report = await checkDist(dist, profile, { blockExternal: false });
+      expectRule(report, "contact", address);
+      expect(received).toBe(0);
+      expect(report.notes.join(" ")).toContain("blocked from the first press on");
+    } finally {
+      outside.close();
+    }
+  });
+});
+
+// Modelled on a live banner that the starter's marks are absent from: a dialog with its
+// own words, a disabled "necessary" box, a black Accept all and the choice in localStorage.
+const OWN_BANNER = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Sitio</title><style>
+button{font:inherit;padding:10px 16px;min-height:44px;background:#fff;color:#272727;border:1px solid #272727}
+.ink{background:#272727;color:#f5f5f5}</style></head><body>
+<div role="dialog" aria-modal="false" aria-labelledby="ck-title" id="banner">
+<h2 id="ck-title">Preferencias de cookies</h2><p>Solo medimos si aceptas. <a href="/cookies">Política de cookies</a>.</p>
+<div id="prefs" hidden>
+<label><input type="checkbox" checked disabled aria-label="Necesarias"> Necesarias</label>
+<label><input type="checkbox" id="analytics" aria-label="Analítica"> Analítica</label>
+<button type="button" id="save">Guardar selección</button></div>
+<button type="button" id="configure">Personalizar</button>
+<button type="button" id="none">Rechazar todo</button>
+<button type="button" class="ink" id="all">Aceptar todo</button></div>
+<main><h1>Sitio</h1></main>
+<footer><button type="button" id="settings">Configurar cookies</button></footer>
+<script>
+const banner = document.getElementById("banner"), prefs = document.getElementById("prefs");
+const choose = (value) => { localStorage.setItem("arc-consent", value); localStorage.setItem("arc-consent-at", String(Date.now())); banner.hidden = true; };
+if (localStorage.getItem("arc-consent")) banner.hidden = true;
+document.getElementById("all").onclick = () => choose("all");
+document.getElementById("none").onclick = () => choose("none");
+document.getElementById("save").onclick = () => choose(document.getElementById("analytics").checked ? "all" : "none");
+document.getElementById("configure").onclick = () => { prefs.hidden = false; document.getElementById("analytics").focus(); };
+document.getElementById("settings").onclick = () => { banner.hidden = false; prefs.hidden = false; document.getElementById("analytics").focus(); };
+</script></body></html>`;
+
+const STORED = ["arc-consent", "arc-consent-at"].map((name) => ({
+  name,
+  type: "localStorage",
+  provider: "Propio",
+  purpose: "Guarda tu decisión",
+  duration: "12 meses",
+}));
+
+function page(name: string, files: Record<string, string>): string {
+  const dist = join(workspace, name);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dist, path)), { recursive: true });
+    writeFileSync(join(dist, path), text);
+  }
+  return dist;
+}
+
+function declared(name: string, cookies: Record<string, unknown>): ReadyProfile {
+  const file = join(workspace, `${name}.json`);
+  writeFileSync(file, JSON.stringify({ cookies }));
+  return readProfile(file);
+}
+
+// WEQ-17: the banner and its buttons are recognised as a visitor finds them or by the
+// profile's names, the choice is read where the profile says it is, and the owner's
+// decision on unequal buttons is shown without failing.
+describe("a site with its own banner", () => {
+  const cookiePage = `<!doctype html><html lang="es"><body>${STORED.map((entry) => Object.values(entry).join(" ")).join(" ")} Analítica</body></html>`;
+  const own = {
+    page: "/cookies",
+    choice: { name: "arc-consent", months: 12 },
+    necessary: STORED,
+    purposes: [{ id: "analytics", name: "Analítica", hosts: [], storage: [] }],
+    unequalButtons: { reason: "The owner prefers a black Accept all", date: "2026-12-30" },
+  };
+  // The banner stores "all" or "none", which names no purpose.
+  const UNKNOWN_PURPOSE = 'the stored choice does not record purpose "analytics" as known, so a new purpose cannot ask again';
+  const dist = () => page("own-banner", { "index.html": OWN_BANNER, "cookies/index.html": cookiePage });
+
+  test("is found and pressed by its words; only its own faults are reported", async () => {
+    const report = await checkDist(dist(), declared("own", own));
+    expect(report.findings.map((finding) => [finding.state, finding.message])).toEqual([
+      ["no-choice", 'the necessary button reads "Rechazar todo" instead of "Solo las necesarias" for language es'],
+      ["no-choice", 'the configure button reads "Personalizar" instead of "Configurar" for language es'],
+      ["necessary", UNKNOWN_PURPOSE],
+      ["all", UNKNOWN_PURPOSE],
+    ]);
+    expect(report.states).toEqual({ noChoice: false, necessary: false, all: false });
+    expect(report.accepted).toHaveLength(1);
+    expect(report.accepted[0]?.message).toContain("the owner's decision of 2026-12-30: The owner prefers a black Accept all");
+    expect(report.notes.join(" ")).toContain("could not prove it lasts 12 months");
+  });
+
+  test("passes its labels once the profile names them, and fails its buttons without a decision", async () => {
+    const { unequalButtons: _decision, ...undecided } = own;
+    const report = await checkDist(dist(), declared("named", { ...undecided, names: { necessary: "Rechazar todo", configure: "Personalizar" } }));
+    expect([...new Set(report.findings.map((finding) => finding.rule))]).toEqual(["buttons", "choice"]);
+  });
+});
+
+// WEQ-17: a site that keeps nothing may declare no cookie page, and a page on another
+// address of the same owner is accepted.
+describe("a site that keeps nothing", () => {
+  const plain = () => page("keeps-nothing", { "index.html": '<!doctype html><html lang="en"><body><main><h1>Site</h1></main></body></html>' });
+
+  test("passes with no cookie page declared", async () => {
+    const report = await checkDist(plain(), declared("nothing", {}));
+    expect(report.findings).toEqual([]);
+    expect(report.pages).toHaveLength(1);
+  });
+
+  test("passes with a cookie page at another address", async () => {
+    const owner = await createSiteServer(page("owner", { "legal/index.html": "<!doctype html><body>Cookies</body>" }), 0);
+    try {
+      const address = `${owner.url}/legal/`;
+      const report = await checkDist(plain(), declared("elsewhere", { page: address }), { blockExternal: true });
+      expect(report.findings).toEqual([]);
+      expect(report.pages[1]).toBe(address);
+    } finally {
+      await owner.close();
+    }
   });
 });
 

@@ -100,9 +100,25 @@ export interface CookieEmbed {
   readonly hosts: readonly string[];
 }
 
+export const COOKIE_CONTROLS = ["banner", "accept", "necessary", "configure", "save", "settings"] as const;
+
+export type CookieControl = (typeof COOKIE_CONTROLS)[number];
+
+/** What a site calls its banner and controls, when the check's usual words do not fit. */
+export type CookieNames = Partial<Record<CookieControl, readonly string[]>>;
+
+/** The owner's decision to keep the two main buttons unequal. */
+export interface UnequalButtons {
+  readonly reason: string;
+  readonly date: string;
+}
+
 /** Everything the cookie point and the starter's banner read from the profile. */
 export interface CookieDeclaration {
-  readonly page: string;
+  /** A path on the site or an absolute address; absent only when the site declares it keeps nothing. */
+  readonly page?: string;
+  readonly names: CookieNames;
+  readonly unequalButtons?: UnequalButtons;
   readonly choice: { readonly name: string; readonly months: number };
   readonly necessary: readonly CookieStorageEntry[];
   readonly necessaryHosts: readonly string[];
@@ -142,7 +158,8 @@ const PROFILE_KEYS = new Set(["site", "owner", "providers", "notNeeded", "proofs
 const PROVIDER_KEYS = new Set(["name", "region", "marker"]);
 const VERSION_KEYS = new Set(["url", "field"]);
 const STEPS_KEYS = new Set(["file", "headings"]);
-const COOKIE_KEYS = new Set(["page", "choice", "necessary", "necessaryHosts", "purposes", "embeds"]);
+const COOKIE_KEYS = new Set(["page", "choice", "necessary", "necessaryHosts", "purposes", "embeds", "names", "unequalButtons"]);
+const UNEQUAL_KEYS = new Set(["reason", "date"]);
 const CHOICE_KEYS = new Set(["name", "months"]);
 const STORAGE_KEYS = new Set(["name", "type", "provider", "purpose", "duration"]);
 const PURPOSE_KEYS = new Set(["id", "name", "description", "provider", "hosts", "storage"]);
@@ -242,14 +259,44 @@ function readHostList(value: unknown, field: string, fail: (field: string, messa
   return (value as string[]).map((host) => host.trim());
 }
 
+function readNames(value: unknown, fail: (field: string, message: string) => never): CookieNames {
+  if (value === undefined) return {};
+  if (!isRecord(value)) fail("cookies.names", "cookies.names must be an object naming the banner or its controls");
+  const names: CookieNames = {};
+  for (const [control, given] of Object.entries(value)) {
+    const field = `cookies.names.${control}`;
+    if (!(COOKIE_CONTROLS as readonly string[]).includes(control)) fail(field, `cookies.names has an unknown key "${control}"; known: ${COOKIE_CONTROLS.join(", ")}`);
+    const words = Array.isArray(given) ? given : [given];
+    if (words.length === 0 || !words.every(isText)) fail(field, `${field} must be text or a list of texts`);
+    names[control as CookieControl] = words.map((word) => word.trim());
+  }
+  return names;
+}
+
+function readUnequalButtons(value: unknown, fail: (field: string, message: string) => never): UnequalButtons | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) fail("cookies.unequalButtons", "cookies.unequalButtons must be an object with reason and date");
+  for (const key of Object.keys(value)) {
+    if (!UNEQUAL_KEYS.has(key)) fail(`cookies.unequalButtons.${key}`, `cookies.unequalButtons has an unknown key "${key}"`);
+  }
+  const { reason, date } = value;
+  if (!isText(reason)) fail("cookies.unequalButtons.reason", "cookies.unequalButtons.reason must say why the owner keeps the buttons unequal");
+  if (typeof date !== "string" || !isCalendarDate(date)) fail("cookies.unequalButtons.date", "cookies.unequalButtons.date must be the day the owner decided, written YYYY-MM-DD");
+  return { reason: reason.trim(), date };
+}
+
 function readCookies(value: unknown, fail: (field: string, message: string) => never): CookieDeclaration {
   if (!isRecord(value)) fail("cookies", "cookies must be an object declaring the cookie page, purposes and storage");
   for (const key of Object.keys(value)) {
     if (!COOKIE_KEYS.has(key)) fail(`cookies.${key}`, `cookies has an unknown key "${key}"`);
   }
-  if (!isText(value["page"])) fail("cookies.page", "cookies.page must be the cookie page path, such as /cookies");
-  const page = (value["page"] as string).trim();
-  if (!page.startsWith("/")) fail("cookies.page", "cookies.page must start with /");
+  const pageHint = "cookies.page must be the cookie page: a path such as /cookies, or an http(s) address";
+  let page: string | undefined;
+  if (value["page"] !== undefined) {
+    if (!isText(value["page"])) fail("cookies.page", pageHint);
+    page = (value["page"] as string).trim();
+    if (!page.startsWith("/") && !(/^https?:\/\//.test(page) && URL.canParse(page))) fail("cookies.page", pageHint);
+  }
 
   let choiceName = "cookie_choice";
   let choiceMonths = 12;
@@ -342,7 +389,20 @@ function readCookies(value: unknown, fail: (field: string, message: string) => n
     });
   }
 
-  return { page, choice: { name: choiceName, months: choiceMonths }, necessary, necessaryHosts, purposes, embeds };
+  if (page === undefined && (necessary.length > 0 || purposes.length > 0 || embeds.length > 0)) {
+    fail("cookies.page", `${pageHint}; only a site that declares no storage, purpose or embed may leave it out`);
+  }
+  const unequalButtons = readUnequalButtons(value["unequalButtons"], fail);
+  return {
+    ...(page === undefined ? {} : { page }),
+    names: readNames(value["names"], fail),
+    ...(unequalButtons === undefined ? {} : { unequalButtons }),
+    choice: { name: choiceName, months: choiceMonths },
+    necessary,
+    necessaryHosts,
+    purposes,
+    embeds,
+  };
 }
 
 /** Reads and validates the profile, refusing an unknown key, a bad date or a contradiction. */
