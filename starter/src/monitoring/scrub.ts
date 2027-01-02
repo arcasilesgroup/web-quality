@@ -7,6 +7,7 @@ export const MASKED_VALUE = "[Filtered]";
 
 // Query parameter names are tokenised before matching, so `access_token`,
 // `sessionId` and `X-Api-Key` are all caught without masking `utm_source`.
+// Ad click ids name one person's click, so a referrer cannot carry them out.
 export const MASKED_QUERY_PARAMETERS = [
   "access_token",
   "auth",
@@ -17,11 +18,15 @@ export const MASKED_QUERY_PARAMETERS = [
   "credential",
   "credentials",
   "csrf",
+  "dclid",
   "email",
+  "fbclid",
+  "gclid",
   "id_token",
   "jwt",
   "key",
   "mail",
+  "msclkid",
   "password",
   "passwd",
   "phone",
@@ -109,6 +114,8 @@ const MAX_DEPTH = 8;
 export function scrubValue(value: unknown, depth: number = MAX_DEPTH): unknown {
   if (depth <= 0) return undefined;
   if (typeof value === "string") return maskQueryString(value);
+  // A Date has no own keys, so walking it as an object would send `{}`.
+  if (value instanceof Date) return value;
   if (Array.isArray(value)) {
     return value
       .map((item) => scrubValue(item, depth - 1))
@@ -189,8 +196,10 @@ function scrubUser(user: Record<string, unknown>): Record<string, unknown> {
   return cleaned;
 }
 
-export function scrubSentryBreadcrumb<T>(breadcrumb: T): T {
+export function scrubSentryBreadcrumb<T>(breadcrumb: T): T | null {
   if (!isPlainObject(breadcrumb)) return breadcrumb;
+  // The console breadcrumb is the text written in the browser. Leave that text out.
+  if (breadcrumb.category === "console") return null;
   const cleaned = { ...breadcrumb };
   delete cleaned.message;
   if (cleaned.data !== undefined) {
@@ -227,9 +236,10 @@ export function scrubSentryEvent<T>(event: T): T {
   if (isPlainObject(cleaned.request)) cleaned.request = scrubRequest(cleaned.request);
   if (isPlainObject(cleaned.exception)) cleaned.exception = scrubException(cleaned.exception);
   if (Array.isArray(cleaned.breadcrumbs)) {
-    cleaned.breadcrumbs = cleaned.breadcrumbs.map((breadcrumb) =>
-      scrubSentryBreadcrumb(breadcrumb),
-    );
+    cleaned.breadcrumbs = cleaned.breadcrumbs.flatMap((breadcrumb) => {
+      const cleanedBreadcrumb = scrubSentryBreadcrumb(breadcrumb);
+      return cleanedBreadcrumb === null ? [] : [cleanedBreadcrumb];
+    });
   }
   if (cleaned.extra !== undefined) {
     const extra = scrubRecord(cleaned.extra);
@@ -272,6 +282,8 @@ export function scrubPostHogPayload<T>(value: T): T {
 function scrubPostHogProperties(value: unknown, depth: number, keepRequired: boolean): unknown {
   if (depth <= 0) return undefined;
   if (typeof value === "string") return maskQueryString(value);
+  // A Date has no own keys, so walking it as an object would send `{}`.
+  if (value instanceof Date) return value;
   if (Array.isArray(value)) {
     return value
       .map((item) => scrubPostHogProperties(item, depth - 1, keepRequired))
@@ -294,6 +306,8 @@ function scrubPostHogProperties(value: unknown, depth: number, keepRequired: boo
 function scrubPostHogNode(value: unknown, depth: number = MAX_DEPTH): unknown {
   if (depth <= 0) return undefined;
   if (typeof value === "string") return maskQueryString(value);
+  // A Date has no own keys, so walking it as an object would send `{}`.
+  if (value instanceof Date) return value;
   if (Array.isArray(value)) {
     return value
       .map((item) => scrubPostHogNode(item, depth - 1))
