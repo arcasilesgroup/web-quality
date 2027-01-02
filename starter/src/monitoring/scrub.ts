@@ -1,6 +1,7 @@
 // Scrubbing that runs before any monitored value leaves the browser. One sensitive-name
-// rule and one query-string masker serve both providers: the monitoring standard keeps
-// addresses and query strings, masks sensitive query values, and never sends passwords,
+// rule and one address masker serve both providers: the monitoring standard keeps
+// addresses and query strings, masks sensitive query values, masks every value in a
+// fragment that carries pairs, keeps a plain anchor, and never sends passwords,
 // sign-in tokens, cookies or form contents.
 export const MASKED_VALUE = "[Filtered]";
 
@@ -74,15 +75,29 @@ function maskQueryPair(pair: string): string {
   return isSensitiveName(name) ? `${rawName}=${MASKED_VALUE}` : pair;
 }
 
+// A fragment pair is a token or a prefilled answer, whatever its name. A plain anchor
+// such as `#pricing` has no `=` and stays, so in-page links remain diagnosable.
+function maskFragment(fragment: string): string {
+  if (!fragment.includes("=")) return fragment;
+  return fragment
+    .split("&")
+    .map((pair) => {
+      const equals = pair.indexOf("=");
+      return equals < 0 ? pair : `${pair.slice(0, equals)}=${MASKED_VALUE}`;
+    })
+    .join("&");
+}
+
 export function maskQueryString(value: string): string {
   const hashAt = value.indexOf("#");
-  const hash = hashAt >= 0 ? value.slice(hashAt) : "";
+  const fragment = hashAt >= 0 ? value.slice(hashAt + 1) : undefined;
   const beforeHash = hashAt >= 0 ? value.slice(0, hashAt) : value;
   const queryAt = beforeHash.indexOf("?");
-  if (queryAt < 0) return value;
-  const head = beforeHash.slice(0, queryAt);
-  const query = beforeHash.slice(queryAt + 1);
-  return `${head}?${query.split("&").map(maskQueryPair).join("&")}${hash}`;
+  const head = queryAt < 0 ? beforeHash : beforeHash.slice(0, queryAt);
+  const query = queryAt < 0 ? undefined : beforeHash.slice(queryAt + 1);
+  const maskedQuery = query === undefined ? "" : `?${query.split("&").map(maskQueryPair).join("&")}`;
+  const maskedFragment = fragment === undefined ? "" : `#${maskFragment(fragment)}`;
+  return `${head}${maskedQuery}${maskedFragment}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
